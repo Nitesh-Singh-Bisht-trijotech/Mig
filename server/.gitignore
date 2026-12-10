@@ -1,0 +1,9 @@
+.env
+__pycache__/
+.pytest_cache/
+workspaces/
+workspace/
+*.db
+data/
+downloads/
+web/node_modules/

@@ -1,0 +1,38 @@
+@import 'katex/dist/katex.min.css';
+@import 'highlight.js/styles/github-dark.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: 247 245 239; --panel: 238 235 226; --card: 255 254 250; --ink: 34 32 28;
+  --muted: 112 106 93; --line: 222 217 203; --accent: 176 78 52; --danger: 176 58 46;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: 33 32 30; --panel: 26 25 23; --card: 44 43 40; --ink: 236 233 225;
+    --muted: 166 160 145; --line: 63 61 56; --accent: 224 130 98; --danger: 240 120 108;
+    color-scheme: dark;
+  }
+}
+html, body, #root { height: 100%; }
+body { @apply bg-bg text-ink font-sans antialiased; }
+:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
+
+/* Answers rendered from markdown */
+.md { @apply font-serif text-[1.05rem] leading-[1.7]; overflow-wrap: anywhere; }
+.md > * + * { @apply mt-3; }
+.md h1, .md h2, .md h3 { @apply font-semibold leading-snug; }
+.md h1 { @apply text-xl; } .md h2 { @apply text-lg; } .md h3 { @apply text-base; }
+.md ul { @apply list-disc pl-6; } .md ol { @apply list-decimal pl-6; }
+.md li + li { @apply mt-1; }
+.md a { @apply text-accent underline underline-offset-2; }
+.md code { @apply font-mono text-[0.85em] bg-panel rounded px-1 py-0.5; }
+.md pre { @apply bg-panel rounded-lg p-3 overflow-x-auto; }
+.md pre code { @apply bg-transparent p-0; }
+.md blockquote { @apply border-l-2 border-line pl-4 text-muted; }
+.md table { @apply block overflow-x-auto text-[0.95rem] border-collapse; }
+.md th, .md td { @apply border border-line px-3 py-1.5 text-left align-top; }
+.md th { @apply bg-panel font-semibold; }

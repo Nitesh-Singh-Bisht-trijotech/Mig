@@ -1,0 +1,12 @@
+openai
+pytest
+daytona[v0-sdk]
+langgraph
+langgraph-checkpoint-sqlite
+langchain-core
+langchain-deepseek
+python-dotenv
+fastapi
+uvicorn
+python-multipart
+httpx
