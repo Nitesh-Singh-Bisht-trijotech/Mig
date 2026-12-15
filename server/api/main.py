@@ -1,16 +1,18 @@
 """FastAPI app: accounts, conversations, file upload/download, and streamed (SSE) question answering."""
-import asyncio, io, json, re, shutil, sqlite3, time, uuid, zipfile
+import asyncio, io, json, re, shutil, time, uuid, zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 from .auth import Throttle, create_session, end_session, hash_password, user_for_token, verify_password
 from .db import DB
 from .runner import Busy, Runner, default_llm_factory
 from .settings import Settings
+from tracing import configure_tracing
 
 COOKIE = "session"
 BAD_NAME = re.compile(r"[^A-Za-z0-9._() -]")
@@ -23,7 +25,7 @@ class Creds(BaseModel):
 
 
 class MessageIn(BaseModel):
-    text: str = Field(min_length=1, max_length=20000)
+    text: str = Field(min_length=1)
     approve: bool = True
     max_steps: int = 0
     images: list[str] = Field(default_factory=list, max_length=5)
@@ -72,12 +74,21 @@ def list_dir(root):
             for p in sorted(root.rglob("*")) if p.is_file()]
 
 
-def create_app(settings=None, llm_factory=None):
+def create_app(settings=None, llm_factory=None, db=None, saver=None):
+    configure_tracing()
     s = settings or Settings.from_env()
     data = Path(s.data_dir)
     data.mkdir(parents=True, exist_ok=True)
-    db = DB(str(data / "app.db"))
-    saver = SqliteSaver(sqlite3.connect(str(data / "checkpoints.db"), check_same_thread=False))
+    own_db = db is None
+    if db is None:
+        db = DB(s.database_url)
+    pg_pool = None
+    if saver is None:
+        if not s.database_url:
+            raise ValueError("DATABASE_URL is required for PostgreSQL checkpoints.")
+        pg_pool = ConnectionPool(s.database_url, kwargs={"autocommit": True, "prepare_threshold": 0})
+        saver = PostgresSaver(pg_pool)
+        saver.setup()
     runner = Runner(s, db, saver, llm_factory or default_llm_factory())
     throttle = Throttle()
 
@@ -92,6 +103,10 @@ def create_app(settings=None, llm_factory=None):
         task.cancel()
         runner.stop_all()
         await asyncio.to_thread(runner.registry.close_all)   # delete remote sandboxes on shutdown
+        if pg_pool is not None:
+            pg_pool.close()
+        if own_db and hasattr(db, "close"):
+            db.close()
 
     app = FastAPI(title="Agent Sandbox", lifespan=lifespan)
     app.state.runner, app.state.db, app.state.settings = runner, db, s
@@ -125,12 +140,56 @@ def create_app(settings=None, llm_factory=None):
     def health():
         return {"ok": True}
 
+    @app.get("/api/metrics")
+    def get_metrics(user=Depends(current_user)):
+        import math
+        rows = db.all(
+            "SELECT iterations, tool_calls, tool_errors_json, loop_hit, input_tokens, output_tokens, latency_s "
+            "FROM run_metrics WHERE user_id=? ORDER BY id DESC LIMIT 500",
+            (user["id"],),
+        )
+        total_runs = len(rows)
+        if total_runs == 0:
+            return {"total_runs": 0, "loop_rate": 0.0, "avg_tokens": 0.0, "p95_latency_s": 0.0,
+                    "tool_error_rate": {}, "alerts": []}
+        loops = sum(int(r["loop_hit"] or 0) for r in rows)
+        loop_rate = round(loops / total_runs, 3)
+        avg_tokens = round(sum(int(r["input_tokens"] or 0) + int(r["output_tokens"] or 0) for r in rows) / total_runs, 1)
+        latencies = sorted(float(r["latency_s"] or 0.0) for r in rows)
+        p95_idx = max(0, math.ceil(0.95 * total_runs) - 1)
+        p95_latency_s = round(latencies[p95_idx], 3)
+        total_tools = sum(int(r["tool_calls"] or 0) for r in rows)
+        err_by_tool = {}
+        for r in rows:
+            try:
+                errs = json.loads(r["tool_errors_json"] or "{}")
+                for k, v in errs.items():
+                    err_by_tool[k] = err_by_tool.get(k, 0) + int(v)
+            except Exception:
+                pass
+        denom = max(1, total_tools)
+        tool_error_rate = {k: round(v / denom, 3) for k, v in err_by_tool.items()}
+        alerts = []
+        if loop_rate > 0.1:
+            alerts.append(f"High loop rate: {loop_rate:.1%} (> 10%)")
+        for tname, erate in tool_error_rate.items():
+            if erate > 0.2:
+                alerts.append(f"High tool error rate for '{tname}': {erate:.1%} (> 20%)")
+        return {
+            "total_runs": total_runs,
+            "loop_rate": loop_rate,
+            "avg_tokens": avg_tokens,
+            "p95_latency_s": p95_latency_s,
+            "tool_error_rate": tool_error_rate,
+            "alerts": alerts,
+        }
+
     # ---- accounts ----
     @app.post("/api/auth/register")
     def register(body: Creds, response: Response):
         if not s.allow_registration:
             raise HTTPException(403, "Sign-up is turned off on this server.")
-        if db.one("SELECT 1 FROM users WHERE username=?", (body.username,)):
+        if db.one("SELECT 1 FROM users WHERE LOWER(username)=LOWER(?)", (body.username,)):
             raise HTTPException(409, "That username is taken.")
         uid = db.exec("INSERT INTO users(username, pw_hash, created) VALUES (?,?,?)",
                       (body.username, hash_password(body.password), time.time()))
@@ -142,7 +201,7 @@ def create_app(settings=None, llm_factory=None):
         key = f"{request.client.host if request.client else '?'}|{body.username.lower()}"
         if throttle.blocked(key):
             raise HTTPException(429, "Too many attempts. Wait a minute and try again.")
-        row = db.one("SELECT * FROM users WHERE username=?", (body.username,))
+        row = db.one("SELECT * FROM users WHERE LOWER(username)=LOWER(?)", (body.username,))
         if not row or not verify_password(body.password, row["pw_hash"]):
             throttle.fail(key)
             raise HTTPException(401, "Wrong username or password.")
@@ -308,7 +367,11 @@ def create_app(settings=None, llm_factory=None):
                         dest.unlink(missing_ok=True)
                         raise HTTPException(413, f"{name} is larger than {s.max_upload_mb} MB.")
                     out.write(chunk)
-            db.exec("INSERT OR REPLACE INTO files(conv_id, name, announced) VALUES (?,?,0)", (cid, name))
+            db.exec(
+                "INSERT INTO files(conv_id, name, announced) VALUES (?,?,0) "
+                "ON CONFLICT(conv_id, name) DO UPDATE SET announced=0",
+                (cid, name),
+            )
             runner.registry.forget_upload(cid, name)
             saved.append(name)
         return {"saved": saved}

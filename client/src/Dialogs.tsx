@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import type { Approval, AppConfig, Project, Settings, UsageSummary, UserPreferences } from './types';
+import type { Approval, AppConfig, MetricsSummary, Project, Settings, UsageSummary, UserPreferences } from './types';
 
 export function ApprovalDialog({ approval, onAnswer }: { approval: Approval; onAnswer: (ok: boolean, scope?: 'once' | 'session') => void }) {
   return (
@@ -28,11 +28,13 @@ export function SettingsPanel({ settings, cfg, username, onChange, onLogout, onC
   const cap = cfg.max_steps_cap;
   const [prefs, setPrefs] = useState<UserPreferences>({ custom_instructions: '', memory: '' });
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [metrics, setMetrics] = useState<MetricsSummary | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     api.preferences().then(setPrefs).catch(() => undefined);
     api.usage().then(setUsage).catch(() => undefined);
+    api.metrics().then(setMetrics).catch(() => undefined);
   }, []);
 
   async function savePrefs() {
@@ -92,6 +94,28 @@ export function SettingsPanel({ settings, cfg, username, onChange, onLogout, onC
             <div className="mt-1">
               Runs: {usage.runs} • Input: {usage.input_tokens.toLocaleString()} • Output: {usage.output_tokens.toLocaleString()}
             </div>
+          </div>
+        )}
+        {metrics && metrics.total_runs > 0 && (
+          <div className="rounded-lg border border-line bg-card p-3 text-xs text-muted">
+            <div className="font-medium text-ink">Agent Health & Metrics</div>
+            <div className="mt-1">
+              Runs: {metrics.total_runs} • Loop Rate: {(metrics.loop_rate * 100).toFixed(1)}% • P95 Latency: {metrics.p95_latency_s}s
+            </div>
+            {Object.keys(metrics.tool_error_rate).length > 0 && (
+              <div className="mt-1">
+                Tool Errors: {Object.entries(metrics.tool_error_rate).map(([k, v]) => `${k} ${(v * 100).toFixed(1)}%`).join(', ')}
+              </div>
+            )}
+            {metrics.alerts.length > 0 && (
+              <div className="mt-2 space-y-1">
+                {metrics.alerts.map((a, i) => (
+                  <div key={i} className="rounded bg-red-500/10 px-2 py-1 text-red-400">
+                    {a}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
         <div className="border-t border-line pt-4">

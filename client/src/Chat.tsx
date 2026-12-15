@@ -80,7 +80,7 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
   const [images, setImages] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState('');
-  const [approval, setApproval] = useState<Approval | null>(null);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
   const [showFiles, setShowFiles] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -105,7 +105,7 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
         .catch((e) => { if (!ac.signal.aborted) note((e as Error).message, true); })
         .finally(() => {
           if (!ac.signal.aborted) {
-            setRunning(false); setStatus(''); setApproval(null);
+            setRunning(false); setStatus(''); setApprovals([]);
             loadFiles(); onChanged();
           }
         });
@@ -180,7 +180,9 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
         break;
       case 'notice': note(d.text); break;
       case 'error': note(d.message, true); break;
-      case 'approval_request': setApproval({ id: d.id, command: d.command }); break;
+      case 'approval_request':
+        setApprovals((p) => (p.some((a) => a.id === d.id) ? p : [...p, { id: d.id, command: d.command }]));
+        break;
       case 'artifact': {
         const art: Artifact = {
           id: d.id,
@@ -228,7 +230,7 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
     } catch (e) {
       if (!ac.signal.aborted) note((e as Error).message, true);
     } finally {
-      setRunning(false); setStatus(''); setApproval(null);
+      setRunning(false); setStatus(''); setApprovals([]);
       loadFiles(); onChanged();
     }
   }
@@ -270,9 +272,16 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
   }
 
   async function answer(ok: boolean, scope: 'once' | 'session' = 'once') {
-    const a = approval;
-    setApproval(null);
-    if (a) await api.approve(a.id, ok, scope).catch((e) => note((e as Error).message, true));
+    const [a, ...rest] = approvals;
+    if (!a) return;
+    if (ok && scope === 'session') {
+      setApprovals([]);
+      await Promise.all([a, ...rest].map((item) => api.approve(item.id, true, 'session')))
+        .catch((e) => note((e as Error).message, true));
+      return;
+    }
+    setApprovals(rest);
+    await api.approve(a.id, ok, scope).catch((e) => note((e as Error).message, true));
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -406,7 +415,7 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
           <FilesPanel id={conv.id} files={files} />
         </aside>
       )}
-      {approval && <ApprovalDialog approval={approval} onAnswer={(ok, scope) => void answer(ok, scope)} />}
+      {approvals[0] && <ApprovalDialog approval={approvals[0]} onAnswer={(ok, scope) => void answer(ok, scope)} />}
     </div>
   );
 }

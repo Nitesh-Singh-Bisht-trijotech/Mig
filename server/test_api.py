@@ -1,11 +1,45 @@
 """API tests: accounts, isolation between users, streaming a question, files, approvals, limits."""
-import json, threading
+import json, sqlite3, threading
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
 from api.main import create_app
 from api.runner import Approvals
 from api.settings import Settings
+
+
+class MockDB:
+    def __init__(self, path):
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.lock = threading.Lock()
+        self.conn.executescript("""
+        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, pw_hash TEXT NOT NULL, created REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, project_id TEXT, pinned INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT NOT NULL, system_prompt TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS user_settings(user_id INTEGER PRIMARY KEY, custom_instructions TEXT NOT NULL DEFAULT '', memory TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS usage_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, conv_id TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS run_metrics(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, conv_id TEXT NOT NULL, model TEXT NOT NULL, iterations INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, tool_errors_json TEXT NOT NULL DEFAULT '{}', stop_reason TEXT NOT NULL DEFAULT 'completed', loop_hit INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, latency_s REAL NOT NULL DEFAULT 0, created REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS tool_idempotency(conv_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, result TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY(conv_id, tool_call_id));
+        CREATE TABLE IF NOT EXISTS files(conv_id TEXT NOT NULL, name TEXT NOT NULL, announced INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(conv_id, name));
+        CREATE TABLE IF NOT EXISTS artifacts(id TEXT NOT NULL, conv_id TEXT NOT NULL, title TEXT NOT NULL, type TEXT NOT NULL, language TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, created REAL NOT NULL, PRIMARY KEY(conv_id, id, version));
+        """)
+
+    def exec(self, sql, args=()):
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            self.conn.commit()
+            return cur.lastrowid
+
+    def one(self, sql, args=()):
+        with self.lock:
+            return self.conn.execute(sql, args).fetchone()
+
+    def all(self, sql, args=()):
+        with self.lock:
+            return self.conn.execute(sql, args).fetchall()
 
 
 class FakeLLM:
@@ -20,8 +54,14 @@ def call(id, name, **args): return AIMessage(content="", tool_calls=[{"name": na
 def make(tmp_path, script=(), **kw):
     opts = dict(data_dir=str(tmp_path / "data"), backend="local", allow_local=True, approval_timeout=3)
     opts.update(kw)
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
     llm = FakeLLM(script)
-    return TestClient(create_app(Settings(**opts), llm_factory=lambda: llm))
+    return TestClient(create_app(
+        Settings(**opts),
+        llm_factory=lambda: llm,
+        db=MockDB(str(tmp_path / "data" / "app.db")),
+        saver=InMemorySaver(),
+    ))
 
 
 def signup(c, name="alice"):
@@ -171,7 +211,12 @@ def test_missing_api_key_is_reported_not_hung(tmp_path, monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     import config
     monkeypatch.setattr(config, "load_dotenv", lambda *a, **k: None, raising=False)
-    c = TestClient(create_app(Settings(data_dir=str(tmp_path / "d"), backend="local", allow_local=True)))
+    (tmp_path / "d").mkdir(parents=True, exist_ok=True)
+    c = TestClient(create_app(
+        Settings(data_dir=str(tmp_path / "d"), backend="local", allow_local=True),
+        db=MockDB(str(tmp_path / "d" / "app.db")),
+        saver=InMemorySaver(),
+    ))
     signup(c); cid = new_conv(c)
     ev = ask(c, cid, "hi")
     assert "LLM_API_KEY" in dict(ev)["error"]["message"] and ev[-1][0] == "done"
@@ -240,7 +285,13 @@ def test_runner_emits_token_deltas_for_streaming_chunks(tmp_path):
             return self
 
     fake = StreamingFake(messages=iter([LC_AIMessage(content="Hello world!")]))
-    c = TestClient(create_app(Settings(data_dir=str(tmp_path / "d"), backend="local", allow_local=True), llm_factory=lambda: fake))
+    (tmp_path / "d").mkdir(parents=True, exist_ok=True)
+    c = TestClient(create_app(
+        Settings(data_dir=str(tmp_path / "d"), backend="local", allow_local=True),
+        llm_factory=lambda: fake,
+        db=MockDB(str(tmp_path / "d" / "app.db")),
+        saver=InMemorySaver(),
+    ))
     signup(c); cid = new_conv(c)
     ev = ask(c, cid, "say hi")
     names = [n for n, _ in ev]
@@ -334,9 +385,12 @@ def test_model_selection_and_usage_tracking(tmp_path):
                 return AIMessage(content="ok", usage_metadata={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150})
         return UsageFake()
 
+    (tmp_path / "d").mkdir(parents=True, exist_ok=True)
     c = TestClient(create_app(
         Settings(data_dir=str(tmp_path / "d"), backend="local", allow_local=True, available_models=["m1", "m2"]),
         llm_factory=factory,
+        db=MockDB(str(tmp_path / "d" / "app.db")),
+        saver=InMemorySaver(),
     ))
     signup(c); cid = new_conv(c)
     assert c.get("/api/config").json()["models"] == ["m1", "m2"]

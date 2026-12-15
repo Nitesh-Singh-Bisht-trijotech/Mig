@@ -2,9 +2,11 @@ openai
 pytest
 daytona[v0-sdk]
 langgraph
-langgraph-checkpoint-sqlite
+langgraph-checkpoint-postgres
+psycopg[binary]
 langchain-core
 langchain-deepseek
+langsmith
 python-dotenv
 fastapi
 uvicorn

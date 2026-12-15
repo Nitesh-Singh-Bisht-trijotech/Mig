@@ -1,14 +1,57 @@
 """Runs questions in worker threads, owns sandboxes, approvals and the event stream."""
-import re, secrets, threading, time
+import hashlib, json, logging, re, secrets, threading, time, urllib.request
+from collections import deque
 from pathlib import Path
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
-from graph import build_graph
+from graph import build_graph, synthesize_partial_answer
 from prompt import load_system_prompt
 from qa import repair_dangling, sync_outputs
 from sandbox import Sandbox
+from tracing import run_config
 
 NOTE_RE = re.compile(r"^\[System note:.*?\]\n", re.S)
+ALERT_LOG = logging.getLogger("agent.alerts")
+
+
+class DBIdempotencyStore:
+    """SQLite-backed dict-like store for tool_call_id idempotency across server restarts."""
+    def __init__(self, db, conv_id: str):
+        self.db = db
+        self.conv_id = conv_id
+
+    def __contains__(self, tool_call_id: str) -> bool:
+        return bool(self.db.one(
+            "SELECT 1 FROM tool_idempotency WHERE conv_id=? AND tool_call_id=?",
+            (self.conv_id, tool_call_id),
+        ))
+
+    def __getitem__(self, tool_call_id: str) -> str:
+        row = self.db.one(
+            "SELECT result FROM tool_idempotency WHERE conv_id=? AND tool_call_id=?",
+            (self.conv_id, tool_call_id),
+        )
+        if row is None:
+            raise KeyError(tool_call_id)
+        return row["result"]
+
+    def __setitem__(self, tool_call_id: str, result: str) -> None:
+        self.db.exec(
+            "INSERT INTO tool_idempotency(conv_id, tool_call_id, result, created) VALUES (?,?,?,?) "
+            "ON CONFLICT(conv_id, tool_call_id) DO UPDATE SET result=EXCLUDED.result, created=EXCLUDED.created",
+            (self.conv_id, tool_call_id, str(result), time.time()),
+        )
+
+
+def _send_alert_webhook(url: str, payload: dict) -> None:
+    def _post():
+        try:
+            data = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=5)
+        except Exception:
+            pass
+    threading.Thread(target=_post, daemon=True).start()
 
 
 class Busy(Exception):
@@ -105,7 +148,7 @@ class Approvals:
 
 class Entry:
     def __init__(self, sb):
-        self.sb, self.uploaded, self.seen, self.last = sb, set(), {}, time.time()
+        self.sb, self.uploaded, self.seen, self.last, self.idempotency = sb, set(), {}, time.time(), {}
 
 
 class Registry:
@@ -304,8 +347,30 @@ class Runner:
 
             system_prompt = self._build_system_prompt(conv, user_id)
             used_model = model or (self.s.available_models[0] if self.s.available_models else "default")
-            graph = build_graph(self._make_llm(model, thinking), sb, self.saver, approver if approve else False, system=system_prompt, on_artifact=save_artifact)
-            cfg = {"configurable": {"thread_id": cid}, "recursion_limit": 10 ** 9 if max_steps <= 0 else max_steps}
+            llm = self._make_llm(model, thinking)
+            idempotency_store = DBIdempotencyStore(db, cid)
+            graph = build_graph(
+                llm,
+                sb,
+                self.saver,
+                approver if approve else False,
+                system=system_prompt,
+                on_artifact=save_artifact,
+                idempotency_store=idempotency_store,
+            )
+            cfg = run_config(
+                {"configurable": {"thread_id": cid}, "recursion_limit": 10 ** 9 if max_steps <= 0 else max_steps},
+                run_name="agent-sandbox-web",
+                tags=[f"model:{used_model}", f"backend:{s.backend}"] + (["thinking"] if thinking else []),
+                metadata={
+                    "conversation_id": cid,
+                    "user_id": user_id,
+                    "model": used_model,
+                    "thinking": bool(thinking),
+                    "sandbox_backend": s.backend,
+                    "project_id": conv.get("project_id"),
+                },
+            )
             if images:
                 content = [{"type": "text", "text": prefix + text}] + [
                     {"type": "image_url", "image_url": {"url": img}} for img in images
@@ -318,12 +383,28 @@ class Runner:
             streamed_thought = False
             in_tokens = 0
             out_tokens = 0
+            iterations = 0
+            tool_calls_count = 0
+            tool_errors = {}
+            loop_hit = 0
+            t0 = time.monotonic()
+            run_timeout = getattr(s, "run_timeout_seconds", 0)
+            deadline = t0 + run_timeout if run_timeout > 0 else None
+            max_run_tokens = getattr(s, "max_run_tokens", 0)
+            loop_threshold = getattr(s, "loop_repeat_threshold", 0)
+            recent_fps = deque(maxlen=loop_threshold) if loop_threshold > 0 else None
+            tc_names = {}
+            stop_reason = None
+            final_status = "completed"
             try:
                 for mode, payload in graph.stream(
                     {"messages": [human_msg]},
                     cfg,
                     stream_mode=["messages", "updates"],
                 ):
+                    if deadline is not None and time.monotonic() > deadline:
+                        stop_reason = f"wall-clock timeout ({run_timeout}s)"
+                        break
                     if mode == "messages":
                         chunk, meta = payload
                         if meta.get("langgraph_node") == "agent" and getattr(chunk, "type", "") in ("AIMessageChunk", "ai"):
@@ -337,32 +418,99 @@ class Runner:
                                 streamed_text = True
                     elif mode == "updates":
                         for node, out in payload.items():
+                            if node == "agent":
+                                iterations += 1
                             for m in out["messages"]:
                                 self._emit_message(m, emit, streamed_text, streamed_thought)
                                 if m.type == "ai":
+                                    for tc in m.tool_calls or []:
+                                        tc_names[tc["id"]] = tc["name"]
+                                        tool_calls_count += 1
                                     um = getattr(m, "usage_metadata", None) or {}
                                     in_tokens += int(um.get("input_tokens") or 0)
                                     out_tokens += int(um.get("output_tokens") or 0)
+                                elif m.type == "tool":
+                                    tname = tc_names.get(m.tool_call_id, "tool")
+                                    content_str = text_of(m.content)
+                                    if content_str.startswith("error:"):
+                                        tool_errors[tname] = tool_errors.get(tname, 0) + 1
+                                    if recent_fps is not None:
+                                        fp = hashlib.sha256(f"{tname}:{content_str[:500]}".encode()).hexdigest()
+                                        recent_fps.append(fp)
+                                        if len(recent_fps) == loop_threshold and len(set(recent_fps)) == 1:
+                                            loop_hit = 1
+                                            stop_reason = f"repeated identical '{tname}' output {loop_threshold} times"
                             if node == "agent":
                                 streamed_text = False
                                 streamed_thought = False
+                                if max_run_tokens > 0 and (in_tokens + out_tokens) > max_run_tokens:
+                                    stop_reason = f"token budget exceeded ({in_tokens + out_tokens} > {max_run_tokens})"
                             elif node == "tools":
                                 mid_saved = sync_outputs(sb, out_dir, entry.seen, lambda _: None)
                                 if mid_saved:
                                     emit("files", {"saved": [p.relative_to(out_dir).as_posix() for p in mid_saved]})
+                        if stop_reason:
+                            break
                     if cancel.is_set():
+                        final_status = "cancelled"
                         repair_dangling(graph, cfg)
                         emit("notice", {"text": "Stopped."})
                         break
+                if stop_reason:
+                    final_status = stop_reason
+                    repair_dangling(graph, cfg)
+                    msgs = graph.get_state(cfg).values.get("messages", [])
+                    answer = synthesize_partial_answer(llm, msgs, system_prompt, stop_reason)
+                    graph.update_state(cfg, {"messages": [AIMessage(content=answer)]})
+                    emit("notice", {"text": f"Stopped early: {stop_reason}"})
+                    emit("answer", {"text": answer, "streamed": False})
             except GraphRecursionError:
+                final_status = f"max_steps ({max_steps})"
                 repair_dangling(graph, cfg)
-                emit("answer", {"text": "Stopped: too many steps for one question. Ask a narrower question or raise the step limit."})
-            except BaseException:
+                msgs = graph.get_state(cfg).values.get("messages", [])
+                answer = synthesize_partial_answer(llm, msgs, system_prompt, f"max steps ({max_steps})")
+                graph.update_state(cfg, {"messages": [AIMessage(content=answer)]})
+                emit("notice", {"text": f"Stopped early: max steps ({max_steps}) reached."})
+                emit("answer", {"text": answer, "streamed": False})
+            except BaseException as exc:
+                final_status = f"error:{type(exc).__name__}"
                 try:
                     repair_dangling(graph, cfg)
                 except Exception:
                     pass
                 raise
+            finally:
+                db.exec(
+                    "INSERT INTO run_metrics(user_id, conv_id, model, iterations, tool_calls, tool_errors_json, "
+                    "stop_reason, loop_hit, input_tokens, output_tokens, latency_s, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        user_id,
+                        cid,
+                        used_model,
+                        iterations,
+                        tool_calls_count,
+                        json.dumps(tool_errors),
+                        final_status,
+                        loop_hit,
+                        in_tokens,
+                        out_tokens,
+                        round(time.monotonic() - t0, 3),
+                        time.time(),
+                    ),
+                )
+                if loop_hit or tool_errors:
+                    alert_payload = {
+                        "conv_id": cid,
+                        "user_id": user_id,
+                        "model": used_model,
+                        "loop_hit": bool(loop_hit),
+                        "stop_reason": final_status,
+                        "tool_errors": tool_errors,
+                    }
+                    ALERT_LOG.warning("Agent run alert: %s", json.dumps(alert_payload))
+                    webhook_url = getattr(s, "alert_webhook_url", "")
+                    if webhook_url:
+                        _send_alert_webhook(webhook_url, alert_payload)
             if in_tokens > 0 or out_tokens > 0:
                 db.exec(
                     "INSERT INTO usage_logs(user_id, conv_id, model, input_tokens, output_tokens, created) VALUES (?,?,?,?,?,?)",

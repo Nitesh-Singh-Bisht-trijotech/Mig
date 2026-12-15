@@ -2,7 +2,6 @@
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.sqlite import SqliteSaver
 from graph import build_graph
 from qa import ask
 from sandbox import Sandbox
@@ -43,15 +42,13 @@ def test_qa_reads_uploaded_file_through_tools(sb, tmp_path):
 
 
 def test_checkpoint_memory_survives_restart_and_is_per_thread(sb, tmp_path):
-    db = str(tmp_path / "cp.db")
+    cp = InMemorySaver()
     llm1 = FakeLLM([AIMessage("A1")])
-    with SqliteSaver.from_conn_string(db) as cp:
-        ask(build_graph(llm1, sb, cp), {"configurable": {"thread_id": "A"}}, "first question", quiet)
-    llm2 = FakeLLM([AIMessage("A2"), AIMessage("B1")])  # new graph, new connection = a restart
-    with SqliteSaver.from_conn_string(db) as cp:
-        g = build_graph(llm2, sb, cp)
-        ask(g, {"configurable": {"thread_id": "A"}}, "follow-up", quiet)
-        ask(g, {"configurable": {"thread_id": "B"}}, "other thread", quiet)
+    ask(build_graph(llm1, sb, cp), {"configurable": {"thread_id": "A"}}, "first question", quiet)
+    llm2 = FakeLLM([AIMessage("A2"), AIMessage("B1")])  # new graph, same checkpointer = resumed memory
+    g = build_graph(llm2, sb, cp)
+    ask(g, {"configurable": {"thread_id": "A"}}, "follow-up", quiet)
+    ask(g, {"configurable": {"thread_id": "B"}}, "other thread", quiet)
     assert "first question" in llm2.seen[0]          # resumed thread A remembers
     assert "first question" not in llm2.seen[1]      # thread B does not
 

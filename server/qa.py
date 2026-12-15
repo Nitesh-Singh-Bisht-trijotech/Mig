@@ -3,10 +3,12 @@ import argparse, posixpath, shlex
 from pathlib import Path
 import config  # loads .env
 from langchain_core.messages import HumanMessage, ToolMessage
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.errors import GraphRecursionError
-from graph import build_graph
+from graph import build_graph, synthesize_partial_answer
+from prompt import load_system_prompt
 from sandbox import Sandbox
+from tracing import configure_tracing, run_config
 
 MODEL = config.env("LLM_MODEL") or config.env("DEEPSEEK_MODEL", "deepseek-v4-pro")
 
@@ -21,8 +23,12 @@ def make_llm(model=None, thinking=False):
             kwargs["thinking"] = {"type": "enabled", "budget_tokens": 4096}
         return ChatAnthropic(**kwargs)
 
-    key = config.require("LLM_API_KEY")
-    base_url = config.env("LLM_BASE_URL") or config.env("DEEPSEEK_BASE_URL")
+    if selected.startswith("deepseek-"):
+        key = config.env("DEEPSEEK_API_KEY") or config.require("LLM_API_KEY")
+        base_url = config.env("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    else:
+        key = config.require("LLM_API_KEY")
+        base_url = config.env("LLM_BASE_URL") or config.env("DEEPSEEK_BASE_URL")
 
     # If pointing to a local or custom endpoint (like vLLM), use ChatOpenAI
     if base_url and "api.deepseek.com" not in base_url:
@@ -51,7 +57,7 @@ def repair_dangling(graph, cfg):
         graph.update_state(cfg, {"messages": notes}, as_node="tools")
 
 
-def ask(graph, config, question, show=print):
+def ask(graph, config, question, show=print, llm=None, system=None):
     """Run one question through the graph; return the final answer text."""
     answer = ""
     try:
@@ -66,8 +72,12 @@ def ask(graph, config, question, show=print):
                         answer = m.content
     except (GraphRecursionError, KeyboardInterrupt) as e:
         repair_dangling(graph, config)
-        answer = ("Stopped: too many steps for one question. Try a narrower question."
-                  if isinstance(e, GraphRecursionError) else "Interrupted. You can ask a follow-up.")
+        if isinstance(e, GraphRecursionError) and llm is not None:
+            msgs = graph.get_state(config).values.get("messages", [])
+            answer = synthesize_partial_answer(llm, msgs, system or load_system_prompt(), "step limit reached")
+        else:
+            answer = ("Stopped: too many steps for one question. Try a narrower question."
+                      if isinstance(e, GraphRecursionError) else "Interrupted. You can ask a follow-up.")
     return answer
 
 
@@ -115,7 +125,7 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--file", help="local file to upload into the sandbox")
     ap.add_argument("--thread", default=config.env("THREAD", "default"), help="conversation id; reuse it to resume")
-    ap.add_argument("--db", default=config.env("CHECKPOINT_DB", "checkpoints.db"), help="SQLite file where checkpoints are saved")
+    ap.add_argument("--db", default=config.env("DATABASE_URL") or config.env("CHECKPOINT_DB"), help="PostgreSQL connection string where checkpoints are saved")
     ap.add_argument("--backend", default=config.env("SANDBOX_BACKEND", "auto"), choices=["auto", "docker", "local", "daytona"])
     ap.add_argument("--image", default=config.env("DOCKER_IMAGE", "python:3.12-slim"), help="Docker image (needs your parsers, e.g. pypdf)")
     ap.add_argument("--download-dir", default=config.env("DOWNLOAD_DIR", "downloads"), help="where /download saves files")
@@ -128,6 +138,7 @@ def parse_args(argv=None):
 
 
 def main():
+    configure_tracing()
     a = parse_args()
 
     if a.backend == "daytona":
@@ -140,10 +151,19 @@ def main():
         print("WARNING: local backend is not isolated. Use Docker or Daytona, or pass --approve.")
 
     try:
-        with SqliteSaver.from_conn_string(a.db) as checkpointer:
-            graph = build_graph(make_llm(), sb, checkpointer, a.approve)
-            config = {"configurable": {"thread_id": a.thread}, "recursion_limit": a.max_steps if a.max_steps > 0 else 10**9}
-            saved = graph.get_state(config).values.get("messages", [])
+        if not a.db:
+            raise SystemExit("Missing DATABASE_URL / --db PostgreSQL connection string.")
+        with PostgresSaver.from_conn_string(a.db) as checkpointer:
+            checkpointer.setup()
+            llm = make_llm()
+            graph = build_graph(llm, sb, checkpointer, a.approve)
+            cfg = run_config(
+                {"configurable": {"thread_id": a.thread}, "recursion_limit": a.max_steps if a.max_steps > 0 else 10**9},
+                run_name="agent-sandbox-cli",
+                tags=[f"backend:{sb.backend}"],
+                metadata={"thread_id": a.thread, "sandbox_backend": sb.backend},
+            )
+            saved = graph.get_state(cfg).values.get("messages", [])
             if saved:
                 print(f"Resumed thread with {len(saved)} saved messages.")
             first = ""
@@ -175,7 +195,7 @@ def main():
                     print(sb.run("ls -la " + shlex.quote(target) if target else "ls -la"))
                     continue
                 if q:
-                    print(f"assistant> {ask(graph, config, first + q)}")
+                    print(f"assistant> {ask(graph, cfg, first + q, llm=llm)}")
                     first = ""
                     if a.auto_download:
                         sync_outputs(sb, a.download_dir, seen)

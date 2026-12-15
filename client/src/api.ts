@@ -1,4 +1,4 @@
-import type { AppConfig, Artifact, Conv, Files, Item, Project, UsageSummary, User, UserPreferences } from './types';
+import type { AppConfig, Artifact, Conv, Files, Item, MetricsSummary, Project, UsageSummary, User, UserPreferences } from './types';
 
 async function errText(res: Response): Promise<string> {
   try {
@@ -43,6 +43,7 @@ export const api = {
   preferences: () => req<UserPreferences>('/api/user/preferences'),
   savePreferences: (prefs: UserPreferences) => req<{ ok: boolean }>('/api/user/preferences', send('PUT', prefs)),
   usage: () => req<UsageSummary>('/api/user/usage'),
+  metrics: () => req<MetricsSummary>('/api/metrics'),
   history: (id: string) => req<Item[]>(`/api/conversations/${id}/messages`),
   artifacts: (id: string) => req<Artifact[]>(`/api/conversations/${id}/artifacts`),
   files: (id: string) => req<Files>(`/api/conversations/${id}/files`),

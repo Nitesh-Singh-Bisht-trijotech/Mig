@@ -12,6 +12,14 @@ export type AppConfig = {
 };
 export type Settings = { approve: boolean; maxSteps: number; model: string; thinking: boolean };
 export type UsageSummary = { input_tokens: number; output_tokens: number; runs: number };
+export type MetricsSummary = {
+  total_runs: number;
+  loop_rate: number;
+  avg_tokens: number;
+  p95_latency_s: number;
+  tool_error_rate: Record<string, number>;
+  alerts: string[];
+};
 export type FileInfo = { path: string; size: number; modified: number };
 export type Files = { uploads: FileInfo[]; outputs: FileInfo[] };
 export type Approval = { id: string; command: string };
