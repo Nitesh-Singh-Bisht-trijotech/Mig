@@ -1,6 +1,6 @@
 """Server settings, read from .env / environment variables."""
 from dataclasses import dataclass, field
-import config
+from core import config
 
 
 def _default_models():

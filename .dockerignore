@@ -1,0 +1,38 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# Git & editor metadata
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Python caches & virtualenvs
+**/.venv
+**/venv
+**/env
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+
+# Node modules & prebuilt dist (rebuilt cleanly in Docker Stage 1)
+client/node_modules
+client/dist
+client/.vite
+
+# Runtime data & local databases
+server/data
+server/downloads
+server/workspaces
+server/workspace
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.log

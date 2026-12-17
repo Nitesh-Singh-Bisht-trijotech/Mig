@@ -27,7 +27,7 @@ export default function Auth({ cfg, onUser }: { cfg: AppConfig; onUser: (u: User
     <div className="flex min-h-full items-center justify-center p-6">
       <form onSubmit={submit} className="w-full max-w-sm space-y-4">
         <h1 className="font-serif text-3xl font-semibold">{mode === 'login' ? 'Sign in' : 'Create your account'}</h1>
-        <p className="text-muted">Ask questions about your files. The assistant works in an isolated sandbox.</p>
+        <p className="text-muted">Specialized SAP BW to Business Data Cloud (BDC) migration architect. Assess landscapes, compare routes, and build validated plans.</p>
         <label className="block">
           <span className="mb-1 block text-sm text-muted">Username</span>
           <input className={field} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required minLength={3} />

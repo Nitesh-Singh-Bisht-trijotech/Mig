@@ -1,4 +1,4 @@
-import type { AppConfig, Artifact, Conv, Files, Item, MetricsSummary, Project, UsageSummary, User, UserPreferences } from './types';
+import type { AppConfig, Artifact, Conv, Files, Item, MetricsSummary, Project, SkillsSummary, UsageSummary, User, UserPreferences } from './types';
 
 async function errText(res: Response): Promise<string> {
   try {
@@ -25,6 +25,7 @@ const send = (method: string, body?: unknown): RequestInit => ({
 
 export const api = {
   config: () => req<AppConfig>('/api/config'),
+  skills: () => req<SkillsSummary>('/api/skills'),
   me: () => req<User>('/api/auth/me'),
   register: (username: string, password: string) => req<User>('/api/auth/register', send('POST', { username, password })),
   login: (username: string, password: string) => req<User>('/api/auth/login', send('POST', { username, password })),

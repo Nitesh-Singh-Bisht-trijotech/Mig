@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { Approval, AppConfig, MetricsSummary, Project, Settings, UsageSummary, UserPreferences } from './types';
 
-export function ApprovalDialog({ approval, onAnswer }: { approval: Approval; onAnswer: (ok: boolean, scope?: 'once' | 'session') => void }) {
+export function ApprovalDialog({
+  approval,
+  onAnswer,
+}: {
+  approval: Approval;
+  onAnswer: (ok: boolean, scope?: 'once' | 'session' | 'always') => void;
+}) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="approve-title">
       <div className="w-full max-w-lg rounded-2xl bg-bg p-5 shadow-xl">
@@ -12,6 +18,7 @@ export function ApprovalDialog({ approval, onAnswer }: { approval: Approval; onA
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button autoFocus onClick={() => onAnswer(false)} className="rounded-lg border border-line px-4 py-2">Deny</button>
           <button onClick={() => onAnswer(true, 'session')} className="rounded-lg border border-line px-4 py-2 hover:bg-panel">Allow for this chat</button>
+          <button onClick={() => onAnswer(true, 'always')} className="rounded-lg border border-accent/40 bg-accent/10 px-4 py-2 font-medium text-accent hover:bg-accent/20">Auto-approve always</button>
           <button onClick={() => onAnswer(true, 'once')} className="rounded-lg bg-accent px-4 py-2 font-medium text-white">Allow once</button>
         </div>
       </div>
@@ -73,14 +80,14 @@ export function SettingsPanel({ settings, cfg, username, onChange, onLogout, onC
             <span className="mb-1 block text-xs text-muted">Custom instructions (applied to all chats)</span>
             <textarea rows={3} value={prefs.custom_instructions}
               onChange={(e) => setPrefs({ ...prefs, custom_instructions: e.target.value })}
-              placeholder="e.g. Prefer TypeScript and concise answers"
+              placeholder="e.g. Prioritize Lift + Shift for BW 7.5, highlight Open Hub/APD risks, output executive tables"
               className="w-full rounded-lg border border-line bg-card p-2 text-sm" />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-muted">Remembered context / memory</span>
+            <span className="mb-1 block text-xs text-muted">Remembered landscape context</span>
             <textarea rows={3} value={prefs.memory}
               onChange={(e) => setPrefs({ ...prefs, memory: e.target.value })}
-              placeholder="Facts or preferences to remember across chats"
+              placeholder="e.g. BW 7.50 SPS 26 on HANA, 18 TB, BEx + SAC, target BDC + SAP Databricks"
               className="w-full rounded-lg border border-line bg-card p-2 text-sm" />
           </label>
           <button type="button" onClick={() => void savePrefs()} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white">
@@ -160,11 +167,11 @@ export function ProjectDialog({
         <h2 className="font-serif text-xl font-semibold">{project ? 'Edit Project' : 'New Project'}</h2>
         <label className="block">
           <span className="mb-1 block text-sm text-muted">Project name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border border-line bg-card px-3 py-2" placeholder="e.g. Q4 Analysis" />
+          <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border border-line bg-card px-3 py-2" placeholder="e.g. ERP BW 7.5 → BDC Modernization" />
         </label>
         <label className="block">
-          <span className="mb-1 block text-sm text-muted">Project instructions</span>
-          <textarea rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} className="w-full rounded-lg border border-line bg-card p-2.5 text-sm" placeholder="Shared system instructions for all chats in this project..." />
+          <span className="mb-1 block text-sm text-muted">Landscape profile & instructions</span>
+          <textarea rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} className="w-full rounded-lg border border-line bg-card p-2.5 text-sm" placeholder="Shared landscape facts and rules for all chats in this migration project (release, SPS, DB, target, constraints)..." />
         </label>
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex justify-end gap-2">

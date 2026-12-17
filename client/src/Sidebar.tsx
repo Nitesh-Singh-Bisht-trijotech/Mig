@@ -48,9 +48,14 @@ export default function Sidebar({
       {open && <div className="fixed inset-0 z-20 bg-black/40 md:hidden" onClick={onClose} aria-hidden />}
       <aside className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-line bg-panel transition-transform md:static md:translate-x-0 ${open ? '' : '-translate-x-full'}`}>
         <div className="space-y-2 p-4">
-          <div className="font-serif text-xl font-semibold">TrijoTech Agent</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-serif text-xl font-semibold">TrijoTech Migration</div>
+            <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
+              BW → BDC
+            </span>
+          </div>
           <button onClick={() => { onNew(); onClose(); }} className="w-full rounded-lg bg-accent px-3 py-2 font-medium text-white">
-            New chat
+            New assessment
           </button>
           <div className="flex items-center gap-1.5">
             <select
@@ -72,7 +77,7 @@ export default function Sidebar({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats..."
+            placeholder="Search assessments..."
             className="w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs outline-none focus:border-accent"
           />
         </div>

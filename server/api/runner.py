@@ -4,11 +4,12 @@ from collections import deque
 from pathlib import Path
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
-from graph import build_graph, synthesize_partial_answer
-from prompt import load_system_prompt
-from qa import repair_dangling, sync_outputs
-from sandbox import Sandbox
-from tracing import run_config
+from .db import iter_file_blobs, save_file_blob
+from core.graph import build_graph, synthesize_partial_answer
+from core.prompt import load_system_prompt
+from core.qa import repair_dangling, sync_outputs
+from sandboxes import Sandbox
+from core.tracing import run_config
 
 NOTE_RE = re.compile(r"^\[System note:.*?\]\n", re.S)
 ALERT_LOG = logging.getLogger("agent.alerts")
@@ -88,12 +89,23 @@ def clip_args(args):
     return {k: clip(v, 1500) if isinstance(v, str) else v for k, v in (args or {}).items()}
 
 
+def _sync_and_persist_outputs(db, cid, sb, out_dir, seen, show):
+    """Sync new/changed sandbox outputs to out_dir and persist their bytes in PostgreSQL."""
+    saved = sync_outputs(sb, out_dir, seen, show)
+    rel_paths = []
+    for p in saved:
+        rel = p.relative_to(out_dir).as_posix()
+        save_file_blob(db, cid, "outputs", rel, p.read_bytes(), p.stat().st_mtime)
+        rel_paths.append(rel)
+    return rel_paths
+
+
 def default_llm_factory():
     cache = {}
     def make(model=None, thinking=False):
         key = (model, bool(thinking))
         if key not in cache:
-            from qa import make_llm
+            from core.qa import make_llm
             cache[key] = make_llm(model=model, thinking=thinking)
         return cache[key]
     return make
@@ -101,7 +113,7 @@ def default_llm_factory():
 
 def make_sandbox(s, cid):
     if s.backend == "daytona":
-        from sandbox_daytona import DaytonaSandbox
+        from sandboxes import DaytonaSandbox
         return DaytonaSandbox(timeout=s.exec_timeout, auto_stop_minutes=s.auto_stop_minutes)
     sb = Sandbox(Path(s.data_dir) / "workspaces" / cid, s.backend, timeout=s.exec_timeout, image=s.image)
     if sb.backend == "local" and not s.allow_local:
@@ -311,6 +323,13 @@ class Runner:
         entry = self.registry.get(cid, lambda: make_sandbox(s, cid))
         sb, up_dir, out_dir = entry.sb, Path(s.data_dir) / "uploads" / cid, Path(s.data_dir) / "outputs" / cid
         try:
+            for rel_path, content in iter_file_blobs(db, cid, "uploads"):
+                if rel_path not in entry.uploaded:
+                    local_path = up_dir / rel_path
+                    local_path.parent.mkdir(parents=True, exist_ok=True)
+                    local_path.write_bytes(content)
+                    sb.upload(local_path)
+                    entry.uploaded.add(rel_path)
             if up_dir.is_dir():
                 for p in sorted(up_dir.iterdir()):
                     if p.is_file() and p.name not in entry.uploaded:
@@ -407,6 +426,8 @@ class Runner:
                         break
                     if mode == "messages":
                         chunk, meta = payload
+                        if "internal:compact" in (meta.get("tags") or ()):
+                            continue
                         if meta.get("langgraph_node") == "agent" and getattr(chunk, "type", "") in ("AIMessageChunk", "ai"):
                             reasoning = (getattr(chunk, "additional_kwargs", None) or {}).get("reasoning_content")
                             if isinstance(reasoning, str) and reasoning and (streamed_thought or reasoning.strip()):
@@ -446,9 +467,9 @@ class Runner:
                                 if max_run_tokens > 0 and (in_tokens + out_tokens) > max_run_tokens:
                                     stop_reason = f"token budget exceeded ({in_tokens + out_tokens} > {max_run_tokens})"
                             elif node == "tools":
-                                mid_saved = sync_outputs(sb, out_dir, entry.seen, lambda _: None)
+                                mid_saved = _sync_and_persist_outputs(db, cid, sb, out_dir, entry.seen, lambda _: None)
                                 if mid_saved:
-                                    emit("files", {"saved": [p.relative_to(out_dir).as_posix() for p in mid_saved]})
+                                    emit("files", {"saved": mid_saved})
                         if stop_reason:
                             break
                     if cancel.is_set():
@@ -519,27 +540,29 @@ class Runner:
                 emit("usage", {"model": used_model, "input_tokens": in_tokens, "output_tokens": out_tokens})
             # only failures are shown: success messages from sync_outputs contain server paths
             emit("status", {"text": "Syncing output files..."})
-            saved = sync_outputs(sb, out_dir, entry.seen,
-                                 lambda msg: emit("notice", {"text": msg.strip()}) if "could not" in msg else None)
+            saved = _sync_and_persist_outputs(
+                db, cid, sb, out_dir, entry.seen,
+                lambda msg: emit("notice", {"text": msg.strip()}) if "could not" in msg else None,
+            )
             if saved:
-                emit("files", {"saved": [p.relative_to(out_dir).as_posix() for p in saved]})
+                emit("files", {"saved": saved})
         finally:
             entry.last = time.time()
 
     @staticmethod
     def _emit_message(m, emit, streamed_text=False, streamed_thought=False):
         if m.type == "ai":
-            for tc in m.tool_calls or []:
-                emit("tool_call", {"id": tc["id"], "name": tc["name"], "args": clip_args(tc["args"])})
             reasoning = (getattr(m, "additional_kwargs", None) or {}).get("reasoning_content")
             if isinstance(reasoning, str) and reasoning.strip() and not streamed_thought:
                 emit("thought", {"text": reasoning.strip()})
             t = text_of(m.content)
-            if t.strip():
-                if m.tool_calls:
-                    emit("thought", {"text": t.strip(), "streamed": streamed_text})
-                else:
-                    emit("answer", {"text": t, "streamed": streamed_text})
+            if m.tool_calls:
+                if t.strip() or streamed_text or streamed_thought:
+                    emit("thought", {"text": t.strip(), "streamed": streamed_text or streamed_thought})
+                for tc in m.tool_calls:
+                    emit("tool_call", {"id": tc["id"], "name": tc["name"], "args": clip_args(tc["args"])})
+            elif t.strip():
+                emit("answer", {"text": t, "streamed": streamed_text})
         elif m.type == "tool":
             c = text_of(m.content)
             emit("tool_result", {"id": m.tool_call_id, "content": clip(c)})

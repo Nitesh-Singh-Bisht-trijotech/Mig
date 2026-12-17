@@ -11,13 +11,13 @@ function loadSettings(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '');
     return {
-      approve: s.approve !== false,
+      approve: Boolean(s.approve),
       maxSteps: Number.isFinite(s.maxSteps) && s.maxSteps !== 25 ? s.maxSteps : 0,
       model: typeof s.model === 'string' ? s.model : '',
       thinking: Boolean(s.thinking),
     };
   } catch {
-    return { approve: true, maxSteps: 0, model: '', thinking: false };
+    return { approve: false, maxSteps: 0, model: '', thinking: false };
   }
 }
 
@@ -132,9 +132,14 @@ export default function App() {
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
             <button onClick={() => setNav(true)} className="rounded-md px-2 py-1 hover:bg-panel md:hidden">Menu</button>
-            <h1 className="font-serif text-3xl font-semibold">Start a conversation</h1>
-            <p className="max-w-sm text-muted">Each conversation keeps its own files and remembers what you asked.</p>
-            <button onClick={() => void newChat()} className="rounded-lg bg-accent px-5 py-2.5 font-medium text-white">New chat</button>
+            <span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
+              SAP BW → SAP Business Data Cloud
+            </span>
+            <h1 className="font-serif text-3xl font-semibold">Start a migration assessment</h1>
+            <p className="max-w-md text-muted">
+              Evaluate your BW release, compare BDC routes, analyze uploaded object inventories, and generate grounded migration and validation plans.
+            </p>
+            <button onClick={() => void newChat()} className="rounded-lg bg-accent px-5 py-2.5 font-medium text-white">New assessment</button>
             {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           </div>
         )}

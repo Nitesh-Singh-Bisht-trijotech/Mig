@@ -1,18 +1,19 @@
 """FastAPI app: accounts, conversations, file upload/download, and streamed (SSE) question answering."""
-import asyncio, io, json, re, shutil, time, uuid, zipfile
+import asyncio, io, json, mimetypes, re, shutil, time, uuid, zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.postgres import PostgresSaver
-from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 from .auth import Throttle, create_session, end_session, hash_password, user_for_token, verify_password
-from .db import DB
+from .db import DB, delete_conv_files, get_file_blob, iter_file_blobs, list_file_blobs, make_pg_pool, save_file_blob
 from .runner import Busy, Runner, default_llm_factory
 from .settings import Settings
-from tracing import configure_tracing
+from core.skills_loader import get_skill_registry
+from core.tracing import configure_tracing
 
 COOKIE = "session"
 BAD_NAME = re.compile(r"[^A-Za-z0-9._() -]")
@@ -67,11 +68,14 @@ class PreferencesIn(BaseModel):
     memory: str = Field(default="", max_length=50000)
 
 
-def list_dir(root):
-    if not root.is_dir():
-        return []
-    return [{"path": p.relative_to(root).as_posix(), "size": p.stat().st_size, "modified": p.stat().st_mtime}
-            for p in sorted(root.rglob("*")) if p.is_file()]
+def _safe_rel_path(path: str) -> str | None:
+    """Validate and normalize a relative file path inside uploads/outputs."""
+    if not path or "\\" in path or "\x00" in path or path.startswith("/"):
+        return None
+    parts = path.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return None
+    return "/".join(parts)
 
 
 def create_app(settings=None, llm_factory=None, db=None, saver=None):
@@ -86,7 +90,7 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
     if saver is None:
         if not s.database_url:
             raise ValueError("DATABASE_URL is required for PostgreSQL checkpoints.")
-        pg_pool = ConnectionPool(s.database_url, kwargs={"autocommit": True, "prepare_threshold": 0})
+        pg_pool = make_pg_pool(s.database_url, prepare_threshold=0)
         saver = PostgresSaver(pg_pool)
         saver.setup()
     runner = Runner(s, db, saver, llm_factory or default_llm_factory())
@@ -108,7 +112,7 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
         if own_db and hasattr(db, "close"):
             db.close()
 
-    app = FastAPI(title="Agent Sandbox", lifespan=lifespan)
+    app = FastAPI(title="TrijoTech SAP BW-to-BDC Migration Agent", lifespan=lifespan)
     app.state.runner, app.state.db, app.state.settings = runner, db, s
 
     def current_user(request: Request):
@@ -139,6 +143,10 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
     @app.get("/api/health")
     def health():
         return {"ok": True}
+
+    @app.get("/api/skills")
+    def list_migration_skills():
+        return get_skill_registry().summary_data()
 
     @app.get("/api/metrics")
     def get_metrics(user=Depends(current_user)):
@@ -330,7 +338,7 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
             pass
         for sub in ("uploads", "outputs", "workspaces"):
             shutil.rmtree(data / sub / cid, ignore_errors=True)
-        db.exec("DELETE FROM files WHERE conv_id=?", (cid,))
+        delete_conv_files(db, cid)
         db.exec("DELETE FROM artifacts WHERE conv_id=?", (cid,))
         db.exec("DELETE FROM conversations WHERE id=?", (cid,))
         return {"ok": True}
@@ -358,15 +366,15 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
         limit, saved = s.max_upload_mb * 1024 * 1024, []
         for f in files:
             name = BAD_NAME.sub("_", Path(f.filename or "").name).strip(". ") or "upload"
-            dest, size = up_dir / name, 0
-            with open(dest, "wb") as out:
-                while chunk := await f.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > limit:
-                        out.close()
-                        dest.unlink(missing_ok=True)
-                        raise HTTPException(413, f"{name} is larger than {s.max_upload_mb} MB.")
-                    out.write(chunk)
+            buf, size = bytearray(), 0
+            while chunk := await f.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, f"{name} is larger than {s.max_upload_mb} MB.")
+                buf.extend(chunk)
+            content = bytes(buf)
+            (up_dir / name).write_bytes(content)
+            save_file_blob(db, cid, "uploads", name, content)
             db.exec(
                 "INSERT INTO files(conv_id, name, announced) VALUES (?,?,0) "
                 "ON CONFLICT(conv_id, name) DO UPDATE SET announced=0",
@@ -379,21 +387,20 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
     @app.get("/api/conversations/{cid}/files")
     def files(cid: str, user=Depends(current_user)):
         owned(cid, user)
-        return {"uploads": list_dir(data / "uploads" / cid), "outputs": list_dir(data / "outputs" / cid)}
+        return {"uploads": list_file_blobs(db, cid, "uploads"), "outputs": list_file_blobs(db, cid, "outputs")}
 
     @app.get("/api/conversations/{cid}/files/{kind}.zip")
     def download_zip(cid: str, kind: str, user=Depends(current_user)):
         owned(cid, user)
         if kind not in ("uploads", "outputs"):
             raise HTTPException(404, "Not found.")
-        root = (data / kind / cid).resolve()
-        if not root.is_dir():
+        blobs = iter_file_blobs(db, cid, kind)
+        if not blobs:
             raise HTTPException(404, "No files found.")
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for p in sorted(root.rglob("*")):
-                if p.is_file():
-                    zf.write(p, arcname=p.relative_to(root).as_posix())
+            for rel_path, content in blobs:
+                zf.writestr(rel_path, content)
         buf.seek(0)
         return StreamingResponse(
             buf,
@@ -409,12 +416,24 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
         owned(cid, user)
         if kind not in ("uploads", "outputs"):
             raise HTTPException(404, "Not found.")
-        root = (data / kind / cid).resolve()
-        target = (root / path).resolve()
-        if root not in target.parents or not target.is_file():
+        clean_path = _safe_rel_path(path)
+        if clean_path is None:
             raise HTTPException(404, "File not found.")
+        content = get_file_blob(db, cid, kind, clean_path)
+        if content is None:
+            raise HTTPException(404, "File not found.")
+        filename = clean_path.rsplit("/", 1)[-1].replace('"', "_").replace("\r", "").replace("\n", "")
+        ascii_name = filename.encode("ascii", "replace").decode("ascii")
+        cd = f'attachment; filename="{ascii_name}"'
+        if ascii_name != filename:
+            cd += f"; filename*=UTF-8''{quote(filename)}"
+        media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         # attachment + nosniff: generated HTML/SVG is downloaded, never rendered on this origin
-        return FileResponse(target, filename=target.name, headers={"X-Content-Type-Options": "nosniff"})
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": cd, "X-Content-Type-Options": "nosniff"},
+        )
 
     # ---- asking questions (Server-Sent Events) ----
     async def _sse_response(cid: str, loop, queue, initial_events=()):

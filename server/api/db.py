@@ -1,4 +1,6 @@
-"""PostgreSQL database helper for users, sessions, conversations, metrics, and uploaded-file records."""
+"""PostgreSQL database helper for users, sessions, conversations, metrics, and uploaded/output file records."""
+import time
+import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -73,6 +75,15 @@ CREATE TABLE IF NOT EXISTS files(
   announced INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(conv_id, name)
 );
+CREATE TABLE IF NOT EXISTS file_blobs(
+  conv_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  path TEXT NOT NULL,
+  content BYTEA NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  modified DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY(conv_id, kind, path)
+);
 CREATE TABLE IF NOT EXISTS artifacts(
   id TEXT NOT NULL,
   conv_id TEXT NOT NULL,
@@ -91,30 +102,111 @@ def _pg_sql(sql: str) -> str:
     return sql.replace("?", "%s")
 
 
+def make_pg_pool(dsn: str, *, row_factory=None, prepare_threshold: int | None = None) -> ConnectionPool:
+    """Create a PostgreSQL pool hardened against idle drops from cloud poolers (e.g. Supabase)."""
+    kwargs: dict = {
+        "autocommit": True,
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 3,
+    }
+    if row_factory is not None:
+        kwargs["row_factory"] = row_factory
+    if prepare_threshold is not None:
+        kwargs["prepare_threshold"] = prepare_threshold
+    return ConnectionPool(
+        dsn,
+        kwargs=kwargs,
+        min_size=1,
+        max_size=5,
+        max_idle=120.0,
+        check=ConnectionPool.check_connection,
+    )
+
+
 class DB:
     def __init__(self, dsn: str):
         if not dsn:
             raise ValueError("DATABASE_URL is required for PostgreSQL.")
-        self.pool = ConnectionPool(dsn, kwargs={"row_factory": dict_row, "autocommit": True})
-        with self.pool.connection() as conn:
-            conn.execute(SCHEMA)
+        self.pool = make_pg_pool(dsn, row_factory=dict_row)
+        self._run(lambda conn: conn.execute(SCHEMA))
+
+    def _run(self, fn):
+        for attempt in range(2):
+            with self.pool.connection() as conn:
+                try:
+                    return fn(conn)
+                except psycopg.OperationalError:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    if attempt == 1:
+                        raise
 
     def exec(self, sql: str, args=()):
         q = _pg_sql(sql)
-        with self.pool.connection() as conn:
+
+        def _op(conn):
             if q.lstrip().upper().startswith("INSERT INTO USERS") and "RETURNING" not in q.upper():
                 row = conn.execute(q + " RETURNING id", args).fetchone()
                 return row["id"] if row else None
             conn.execute(q, args)
             return None
 
+        return self._run(_op)
+
     def one(self, sql: str, args=()):
-        with self.pool.connection() as conn:
-            return conn.execute(_pg_sql(sql), args).fetchone()
+        q = _pg_sql(sql)
+        return self._run(lambda conn: conn.execute(q, args).fetchone())
 
     def all(self, sql: str, args=()):
-        with self.pool.connection() as conn:
-            return conn.execute(_pg_sql(sql), args).fetchall()
+        q = _pg_sql(sql)
+        return self._run(lambda conn: conn.execute(q, args).fetchall())
 
     def close(self):
         self.pool.close()
+
+
+def save_file_blob(db, conv_id: str, kind: str, path: str, content: bytes, modified: float | None = None) -> None:
+    """Persist an uploaded or generated file's bytes in PostgreSQL."""
+    ts = time.time() if modified is None else modified
+    db.exec(
+        "INSERT INTO file_blobs(conv_id, kind, path, content, size, modified) VALUES (?,?,?,?,?,?) "
+        "ON CONFLICT(conv_id, kind, path) DO UPDATE SET content=EXCLUDED.content, size=EXCLUDED.size, modified=EXCLUDED.modified",
+        (conv_id, kind, path, content, len(content), ts),
+    )
+
+
+def list_file_blobs(db, conv_id: str, kind: str) -> list[dict]:
+    """Return file metadata dicts matching the API's uploads/outputs list shape."""
+    rows = db.all(
+        "SELECT path, size, modified FROM file_blobs WHERE conv_id=? AND kind=? ORDER BY path ASC",
+        (conv_id, kind),
+    )
+    return [{"path": r["path"], "size": r["size"], "modified": r["modified"]} for r in rows]
+
+
+def get_file_blob(db, conv_id: str, kind: str, path: str) -> bytes | None:
+    """Fetch a single stored file's bytes, or None if not found."""
+    row = db.one(
+        "SELECT content FROM file_blobs WHERE conv_id=? AND kind=? AND path=?",
+        (conv_id, kind, path),
+    )
+    return bytes(row["content"]) if row else None
+
+
+def iter_file_blobs(db, conv_id: str, kind: str) -> list[tuple[str, bytes]]:
+    """Fetch all (path, bytes) pairs for a conversation and kind ('uploads' or 'outputs')."""
+    rows = db.all(
+        "SELECT path, content FROM file_blobs WHERE conv_id=? AND kind=? ORDER BY path ASC",
+        (conv_id, kind),
+    )
+    return [(r["path"], bytes(r["content"])) for r in rows]
+
+
+def delete_conv_files(db, conv_id: str) -> None:
+    """Remove all stored file records and blobs for a conversation."""
+    db.exec("DELETE FROM file_blobs WHERE conv_id=?", (conv_id,))
+    db.exec("DELETE FROM files WHERE conv_id=?", (conv_id,))

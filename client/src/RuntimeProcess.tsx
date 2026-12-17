@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { Item } from './types';
 
 export type ProcessItem =
@@ -7,8 +7,28 @@ export type ProcessItem =
   | Extract<Item, { kind: 'notice' }>;
 
 function summary(args: Record<string, unknown>) {
-  const v = (args.command ?? args.path ?? '') as string;
+  if (args.skill && args.reference) return `${args.skill} → ${args.reference}`;
+  const v = (args.command ?? args.path ?? args.skill ?? args.query ?? args.task ?? '') as string;
   return String(v).split('\n')[0].slice(0, 90);
+}
+
+function toolDisplayMeta(name: string, args: Record<string, unknown>): { label: string; badgeClass: string } {
+  if (name === 'delegate_task') {
+    const spec = String(args.specialist ?? '').toLowerCase();
+    if (spec === 'bw') return { label: 'BW Specialist', badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/20' };
+    if (spec === 'bdc') return { label: 'BDC Specialist', badgeClass: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/20' };
+    if (spec === 'migration' || spec === 'bw_bdc_migration') {
+      return { label: 'Migration Specialist', badgeClass: 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/20' };
+    }
+    return { label: 'Sub-agent', badgeClass: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/20' };
+  }
+  if (name === 'list_skills' || name === 'read_skill' || name === 'read_reference' || name === 'search_skills') {
+    return { label: name, badgeClass: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/20' };
+  }
+  if (name === 'bash') return { label: name, badgeClass: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/20' };
+  if (name === 'write_file' || name === 'edit_file') return { label: name, badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/20' };
+  if (name === 'read_file' || name === 'grep' || name === 'list_dir') return { label: name, badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/20' };
+  return { label: name, badgeClass: 'bg-panel text-ink border-line' };
 }
 
 function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
@@ -67,29 +87,19 @@ function ProcessToolCard({
   const isOpen = userOpen !== null ? userOpen : (forceOpen ?? false);
 
   const pending = item.result === undefined && running;
-  const isBash = item.name === 'bash';
-  const isWrite = item.name === 'write_file';
-  const isRead = item.name === 'read_file';
-
-  const badgeColor = isBash
-    ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/20'
-    : isWrite
-    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
-    : isRead
-    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/20'
-    : 'bg-panel text-ink border-line';
+  const { label: badgeLabel, badgeClass: badgeColor } = toolDisplayMeta(item.name, item.args);
 
   return (
-    <div className="rounded-lg border border-line bg-card text-sm shadow-sm transition-all hover:border-line/80">
+    <div className="rounded-lg border border-line bg-card text-sm shadow-sm transition-colors hover:border-line/80">
       <div
         className="flex cursor-pointer items-center gap-2.5 px-3 py-2 select-none"
         onClick={() => setUserOpen(!isOpen)}
       >
         <span className="font-mono text-[0.7rem] text-muted font-semibold w-5 text-right">{stepNumber}</span>
         <span className={`rounded border px-1.5 py-0.5 font-mono text-xs font-medium ${badgeColor}`}>
-          {item.name}
+          {badgeLabel}
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={String(item.args.command ?? item.args.path ?? '')}>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={String(item.args.command ?? item.args.path ?? item.args.task ?? item.args.skill ?? '')}>
           {summary(item.args)}
         </span>
 
@@ -153,7 +163,7 @@ function ProcessToolCard({
   );
 }
 
-export function RuntimeProcess({
+export const RuntimeProcess = memo(function RuntimeProcess({
   items,
   running,
   isActive,
@@ -185,7 +195,7 @@ export function RuntimeProcess({
   }
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-line bg-card shadow-sm transition-all">
+    <div className="my-3 overflow-hidden rounded-xl border border-line bg-card shadow-sm transition-colors">
       {/* Header Bar */}
       <div
         className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 select-none hover:bg-panel/40 transition-colors"
@@ -334,4 +344,10 @@ export function RuntimeProcess({
       )}
     </div>
   );
-}
+}, (prev, next) =>
+  prev.running === next.running &&
+  prev.isActive === next.isActive &&
+  prev.status === next.status &&
+  prev.items.length === next.items.length &&
+  prev.items.every((it, idx) => it === next.items[idx])
+);

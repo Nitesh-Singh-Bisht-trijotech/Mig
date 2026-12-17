@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
@@ -50,7 +50,7 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   );
 }
 
-export function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
+export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
     <div className="md">
       <ReactMarkdown
@@ -73,7 +73,7 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
       {streaming && <span className="ml-1 inline-block h-4 w-1.5 animate-pulse bg-accent align-middle" />}
     </div>
   );
-}
+});
 
 function summary(args: Record<string, unknown>) {
   const v = (args.command ?? args.path ?? '') as string;
@@ -107,16 +107,18 @@ function ToolCard({ item, running }: { item: Extract<Item, { kind: 'tool' }>; ru
   );
 }
 
-export default function MessageView({
+const MessageView = memo(function MessageView({
   item,
+  itemIndex,
   running,
   onOpenArtifact,
   onFork,
 }: {
   item: Item;
+  itemIndex?: number;
   running: boolean;
   onOpenArtifact?: (id: string, version: number) => void;
-  onFork?: () => void;
+  onFork?: (index: number) => void;
 }) {
   switch (item.kind) {
     case 'user':
@@ -132,8 +134,8 @@ export default function MessageView({
             )}
             {item.text}
           </div>
-          {onFork && !running && (
-            <button type="button" onClick={onFork} className="px-2 text-xs text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100">
+          {onFork && itemIndex !== undefined && !running && (
+            <button type="button" onClick={() => onFork(itemIndex)} className="px-2 text-xs text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100">
               Branch from here
             </button>
           )}
@@ -143,12 +145,12 @@ export default function MessageView({
       return (
         <div className="group">
           <Markdown text={item.text} streaming={item.streaming} />
-          {onFork && !running && !item.streaming && (
+          {onFork && itemIndex !== undefined && !running && !item.streaming && (
             <div className="mt-1 flex gap-3 opacity-0 transition-opacity group-hover:opacity-100">
               <button type="button" onClick={() => void navigator.clipboard?.writeText(item.text)} className="text-xs text-muted hover:text-ink">
                 Copy
               </button>
-              <button type="button" onClick={onFork} className="text-xs text-muted hover:text-ink">
+              <button type="button" onClick={() => onFork(itemIndex)} className="text-xs text-muted hover:text-ink">
                 Branch from here
               </button>
             </div>
@@ -179,4 +181,6 @@ export default function MessageView({
     case 'notice':
       return <p role={item.error ? 'alert' : 'status'} className={`text-sm ${item.error ? 'text-danger' : 'text-muted'}`}>{item.text}</p>;
   }
-}
+});
+
+export default MessageView;

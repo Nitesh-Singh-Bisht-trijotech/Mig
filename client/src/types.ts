@@ -34,6 +34,26 @@ export type Artifact = {
   created: number;
 };
 
+export type SkillSummaryItem = {
+  name: string;
+  path: string;
+  description: string;
+  references: string[];
+};
+
+export type SkillDomainSummary = {
+  id: string;
+  label: string;
+  skills: SkillSummaryItem[];
+};
+
+export type SkillsSummary = {
+  available: boolean;
+  total_skills: number;
+  total_references: number;
+  domains: SkillDomainSummary[];
+};
+
 export type Item =
   | { kind: 'user'; text: string; images?: string[] }
   | { kind: 'assistant'; text: string; streaming?: boolean }

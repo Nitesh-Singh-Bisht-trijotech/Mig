@@ -1,11 +1,34 @@
-import { ClipboardEvent, DragEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ClipboardEvent, DragEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, attachStream, streamMessage } from './api';
 import ArtifactPanel from './ArtifactPanel';
 import { ApprovalDialog } from './Dialogs';
 import FilesPanel from './FilesPanel';
 import MessageView from './Message';
 import { RuntimeProcess, type ProcessItem } from './RuntimeProcess';
-import type { AppConfig, Approval, Artifact, Conv, Files, Item, Settings } from './types';
+import type { AppConfig, Approval, Artifact, Conv, Files, Item, Settings, SkillsSummary } from './types';
+
+const MIGRATION_STARTERS = [
+  {
+    title: '1. Start Migration Intake',
+    desc: 'Collect the 5 blocking landscape facts before selecting a route.',
+    prompt: 'Start a BW-to-BDC migration intake for our landscape. Ask only for the missing blocking facts needed to choose candidate routes.',
+  },
+  {
+    title: '2. Compare BDC Migration Routes',
+    desc: 'Evaluate Lift/Shift/Innovate, Native Datasphere Rebuild, and Preserve & Integrate.',
+    prompt: 'Compare the candidate SAP BW-to-BDC migration routes (Preserve & Integrate, Lift/Shift/Innovate, Native Datasphere Rebuild) including prerequisites, limitations, and "do not choose if" rules (excluding BW Bridge).',
+  },
+  {
+    title: '3. Check Release & SP Floors',
+    desc: 'Verify BW 7.5 / BW/4HANA floors for Lift to BDC Private Cloud and DPG.',
+    prompt: 'Summarize the exact release, support package, and database prerequisites for Lifting BW to BDC Private Cloud and Data Product Generator (DPG), with SAP Notes to verify.',
+  },
+  {
+    title: '4. Generate Datasphere CSNs from ZIP',
+    desc: 'Parse uploaded BW metadata ZIP into per-object CSN folders in outputs/.',
+    prompt: 'Extract and inspect the BW metadata archive in uploads/, then generate per-object SAP Datasphere CSN JSON files organized into typed folders under outputs/ (remote_tables, dimensions, texts, hierarchies, local_tables, views, analytic_models, plus companion replication_flows, transformation_flows, task_chains, data_access_controls, sac_stories) along with 00_csn_generation_manifest.json and 00_gaps_and_review_report.md.',
+  },
+];
 
 type Props = {
   conv: Conv;
@@ -82,17 +105,49 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
   const [status, setStatus] = useState('');
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [showFiles, setShowFiles] = useState(false);
+  const [skillsSummary, setSkillsSummary] = useState<SkillsSummary | null>(null);
   const abort = useRef<AbortController | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const pendingDeltaRef = useRef<{ kind: 'thought' | 'assistant'; text: string } | null>(null);
+  const flushTimerRef = useRef<number | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
 
-  const note = (text: string, error = false) => setItems((p) => [...p, { kind: 'notice', text, error }]);
+  const note = useCallback((text: string, error = false) => setItems((p) => [...p, { kind: 'notice', text, error }]), []);
   const loadFiles = useCallback(() => { api.files(conv.id).then(setFiles).catch(() => undefined); }, [conv.id]);
+  const openArtifact = useCallback((id: string, version: number) => setActiveArt({ id, version }), []);
+
+  const flushPendingDelta = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    const delta = pendingDeltaRef.current;
+    if (!delta) return;
+    pendingDeltaRef.current = null;
+    setItems((p) => {
+      const last = p[p.length - 1];
+      if (last && last.kind === delta.kind && last.streaming) {
+        return [...p.slice(0, -1), { ...last, text: last.text + delta.text }];
+      }
+      return [...p, { kind: delta.kind, text: delta.text, streaming: true }];
+    });
+  }, []);
+
+  useEffect(() => {
+    api.skills().then(setSkillsSummary).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const ac = new AbortController();
     abort.current = ac;
+    pendingDeltaRef.current = null;
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    stickToBottomRef.current = true;
     setActiveArt(null);
     api.history(conv.id).then(setItems).catch((e) => note((e as Error).message, true));
     api.artifacts(conv.id).then(setArtifacts).catch(() => undefined);
@@ -101,46 +156,61 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
       if (!st.running || ac.signal.aborted) return;
       setRunning(true);
       setStatus('Working...');
-      attachStream(conv.id, handle, ac.signal)
+      attachStream(conv.id, (ev, d) => { if (!ac.signal.aborted) handle(ev, d); }, ac.signal)
         .catch((e) => { if (!ac.signal.aborted) note((e as Error).message, true); })
         .finally(() => {
+          flushPendingDelta();
           if (!ac.signal.aborted) {
             setRunning(false); setStatus(''); setApprovals([]);
             loadFiles(); onChanged();
           }
         });
     }).catch(() => undefined);
-    return () => ac.abort();   // close only the client SSE reader; backend run continues unless stopped
+    return () => {
+      ac.abort();   // close only the client SSE reader; backend run continues unless stopped
+      pendingDeltaRef.current = null;
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conv.id]);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [items, status]);
+  useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const raf = requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [items, status]);
   useEffect(() => {
     const el = box.current;
     if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 200)}px`; }
   }, [input]);
 
   function handle(event: string, d: Record<string, any>) {
+    if (event === 'thought_delta' || event === 'answer_delta') {
+      const kind = event === 'thought_delta' ? 'thought' : 'assistant';
+      if (pendingDeltaRef.current && pendingDeltaRef.current.kind !== kind) {
+        flushPendingDelta();
+      }
+      if (pendingDeltaRef.current) {
+        pendingDeltaRef.current.text += d.text;
+      } else {
+        pendingDeltaRef.current = { kind, text: d.text };
+      }
+      if (flushTimerRef.current === null) {
+        flushTimerRef.current = window.setTimeout(flushPendingDelta, 50);
+      }
+      return;
+    }
+
+    flushPendingDelta();
     switch (event) {
-      case 'status': setStatus(d.text); break;
-      case 'thought_delta':
-        setItems((p) => {
-          const last = p[p.length - 1];
-          if (last && last.kind === 'thought' && last.streaming) {
-            return [...p.slice(0, -1), { ...last, text: last.text + d.text }];
-          }
-          return [...p, { kind: 'thought', text: d.text, streaming: true }];
-        });
-        break;
-      case 'answer_delta':
-        setItems((p) => {
-          const last = p[p.length - 1];
-          if (last && last.kind === 'assistant' && last.streaming) {
-            return [...p.slice(0, -1), { ...last, text: last.text + d.text }];
-          }
-          return [...p, { kind: 'assistant', text: d.text, streaming: true }];
-        });
-        break;
+      case 'status': setStatus((prev) => (prev === d.text ? prev : d.text)); break;
       case 'tool_call': setItems((p) => [...p, { kind: 'tool', id: d.id, name: d.name, args: d.args }]); break;
       case 'tool_result':
         setItems((p) => p.map((i) => (i.kind === 'tool' && i.id === d.id ? { ...i, result: d.content } : i)));
@@ -202,12 +272,13 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
     }
   }
 
-  async function send() {
-    const text = input.trim();
+  async function send(overrideText?: string) {
+    const text = (overrideText ?? input).trim();
     if (!text || running) return;
     const attachedImages = [...images];
-    setInput('');
+    if (overrideText === undefined) setInput('');
     setImages([]);
+    stickToBottomRef.current = true;
     setItems((p) => [...p, { kind: 'user', text, images: attachedImages.length ? attachedImages : undefined }]);
     setRunning(true);
     setStatus('Starting...');
@@ -224,12 +295,13 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
           model: settings.model || cfg?.default_model || undefined,
           thinking: settings.thinking,
         },
-        handle,
+        (ev, d) => { if (!ac.signal.aborted) handle(ev, d); },
         ac.signal,
       );
     } catch (e) {
       if (!ac.signal.aborted) note((e as Error).message, true);
     } finally {
+      flushPendingDelta();
       setRunning(false); setStatus(''); setApprovals([]);
       loadFiles(); onChanged();
     }
@@ -252,36 +324,39 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
     }
   }
 
-  async function forkAt(itemIndex: number) {
+  const forkAt = useCallback(async (itemIndex: number) => {
     try {
       const branched = await api.forkConv(conv.id, itemIndex);
       onSelectConv?.(branched.id);
     } catch (e) {
       note((e as Error).message, true);
     }
-  }
+  }, [conv.id, note, onSelectConv]);
 
   async function upload(list: FileList | File[]) {
     const picked = Array.from(list);
     if (!picked.length) return;
     try {
       const r = await api.upload(conv.id, picked);
-      note(`Attached ${r.saved.join(', ')}. Ask a question about ${r.saved.length > 1 ? 'them' : 'it'}.`);
+      note(`Attached ${r.saved.join(', ')}. Ask the migration agent to analyze ${r.saved.length > 1 ? 'them' : 'it'}.`);
       loadFiles();
     } catch (e) { note((e as Error).message, true); }
   }
 
-  async function answer(ok: boolean, scope: 'once' | 'session' = 'once') {
+  async function answer(ok: boolean, scope: 'once' | 'session' | 'always' = 'once') {
     const [a, ...rest] = approvals;
     if (!a) return;
-    if (ok && scope === 'session') {
+    if (ok && (scope === 'session' || scope === 'always')) {
+      if (scope === 'always' && onChangeSettings) {
+        onChangeSettings({ ...settings, approve: false });
+      }
       setApprovals([]);
       await Promise.all([a, ...rest].map((item) => api.approve(item.id, true, 'session')))
         .catch((e) => note((e as Error).message, true));
       return;
     }
     setApprovals(rest);
-    await api.approve(a.id, ok, scope).catch((e) => note((e as Error).message, true));
+    await api.approve(a.id, ok, 'once').catch((e) => note((e as Error).message, true));
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -290,8 +365,14 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
   function onDrop(e: DragEvent) { e.preventDefault(); void upload(e.dataTransfer.files); }
 
   const fileCount = files.uploads.length + files.outputs.length;
-  const blocks = groupChatBlocks(items, running);
+  const blocks = useMemo(() => groupChatBlocks(items, running), [items, running]);
   const hasActiveProcess = blocks.some((b) => b.kind === 'process' && b.isActive);
+
+  function handleScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  }
 
   return (
     <div className="flex h-full" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
@@ -304,12 +385,53 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
             {items.length === 0 && !running && (
-              <div className="py-16 text-center">
-                <h2 className="font-serif text-3xl font-semibold">What do you want to find out?</h2>
-                <p className="mt-2 text-muted">Attach a file, then ask about it. Drag and drop works too.</p>
+              <div className="py-10">
+                <div className="text-center">
+                  <span className="inline-block rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
+                    SAP BW → SAP Business Data Cloud
+                  </span>
+                  <h2 className="mt-3 font-serif text-3xl font-semibold">Migration Architect</h2>
+                  <p className="mx-auto mt-2 max-w-xl text-sm text-muted">
+                    Describe your SAP BW landscape or attach object inventories / Readiness Check exports. Guidance is grounded in verified SAP migration skills—never executes production changes.
+                  </p>
+                </div>
+                {skillsSummary?.available && (
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
+                    {skillsSummary.domains.map((d) => (
+                      <span key={d.id} className="rounded-lg border border-line bg-card px-2.5 py-1 text-muted">
+                        <span className="font-medium text-ink">{d.id === 'bw_bdc_migration' ? 'Migration' : d.id.toUpperCase()} Specialist</span>
+                        {' · '}{d.skills.length} skills
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                  {MIGRATION_STARTERS.map((s) => (
+                    <button
+                      key={s.title}
+                      type="button"
+                      onClick={() => {
+                        if (s.title.startsWith('4.') && files.uploads.length === 0) {
+                          note('Attach your BW metadata .zip export first (opening file picker), then click Generate Datasphere CSNs from ZIP.');
+                          picker.current?.click();
+                          return;
+                        }
+                        void send(s.prompt);
+                      }}
+                      className="rounded-xl border border-line bg-card p-3.5 text-left transition-colors hover:border-accent hover:bg-panel/60"
+                    >
+                      <div className="text-sm font-medium text-ink">{s.title}</div>
+                      <div className="mt-1 text-xs text-muted">
+                        {s.title.startsWith('4.') && files.uploads.length === 0
+                          ? 'Click to attach your BW metadata .zip first (no file uploaded yet).'
+                          : s.desc}
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
             {blocks.map((b) => {
@@ -328,9 +450,10 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
                 <MessageView
                   key={b.id}
                   item={b.item}
+                  itemIndex={b.kind === 'user' || b.kind === 'assistant' ? b.itemIndex : undefined}
                   running={running}
-                  onOpenArtifact={(id, version) => setActiveArt({ id, version })}
-                  onFork={b.kind === 'user' || b.kind === 'assistant' ? () => void forkAt(b.itemIndex) : undefined}
+                  onOpenArtifact={openArtifact}
+                  onFork={b.kind === 'user' || b.kind === 'assistant' ? forkAt : undefined}
                 />
               );
             })}
@@ -339,7 +462,6 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
                 {status}
               </p>
             )}
-            <div ref={bottom} />
           </div>
         </div>
 
@@ -364,7 +486,7 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
             <input ref={picker} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
             <button onClick={() => picker.current?.click()} className="rounded-lg px-3 py-2 text-sm hover:bg-panel" aria-label="Attach a file">Attach</button>
             <textarea ref={box} rows={1} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} onPaste={onPaste}
-              placeholder="Ask about your files or paste an image" aria-label="Your question"
+              placeholder="Describe your BW release, SPS, DB, and target—or attach an inventory export" aria-label="Your migration question"
               className="max-h-52 min-h-[2.5rem] flex-1 resize-none bg-transparent px-1 py-2 outline-none" />
             {running ? (
               <button onClick={() => void api.stop(conv.id)} className="rounded-lg border border-line px-4 py-2">Stop</button>
@@ -395,6 +517,16 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
                   }`}
                 >
                   Thinking {settings.thinking ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSettings({ ...settings, approve: !settings.approve })}
+                  title="Automatically run sandbox commands without asking for confirmation"
+                  className={`rounded border px-2 py-0.5 text-xs transition-colors ${
+                    !settings.approve ? 'border-accent bg-accent/10 text-accent' : 'border-line bg-card text-muted hover:text-ink'
+                  }`}
+                >
+                  Auto-approve {!settings.approve ? 'On' : 'Off'}
                 </button>
               </div>
             </div>
