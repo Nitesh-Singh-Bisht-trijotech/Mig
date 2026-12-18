@@ -273,9 +273,10 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
   }
 
   async function send(overrideText?: string) {
-    const text = (overrideText ?? input).trim();
-    if (!text || running) return;
+    const rawText = (overrideText ?? input).trim();
     const attachedImages = [...images];
+    if ((!rawText && attachedImages.length === 0) || running) return;
+    const text = rawText || 'Analyze the attached image(s).';
     if (overrideText === undefined) setInput('');
     setImages([]);
     stickToBottomRef.current = true;
@@ -307,21 +308,27 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
     }
   }
 
-  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const fileItems = Array.from(e.clipboardData?.items ?? []).filter((i) => i.type.startsWith('image/'));
-    if (!fileItems.length) return;
-    e.preventDefault();
-    for (const item of fileItems) {
-      const f = item.getAsFile();
-      if (!f) continue;
+  const isImageFile = (f: File) => f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name);
+
+  function addImageFiles(fileList: File[]) {
+    for (const f of fileList) {
+      if (!isImageFile(f)) continue;
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === 'string') {
-          setImages((prev) => prev.slice(0, 4).concat(reader.result as string));
+          setImages((prev) => (prev.length >= 5 ? prev : prev.concat(reader.result as string)));
         }
       };
       reader.readAsDataURL(f);
     }
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const fileItems = Array.from(e.clipboardData?.items ?? []).filter((i) => i.type.startsWith('image/'));
+    if (!fileItems.length) return;
+    e.preventDefault();
+    const files = fileItems.map((item) => item.getAsFile()).filter((f): f is File => f !== null);
+    addImageFiles(files);
   }
 
   const forkAt = useCallback(async (itemIndex: number) => {
@@ -362,7 +369,19 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
   }
-  function onDrop(e: DragEvent) { e.preventDefault(); void upload(e.dataTransfer.files); }
+  function handlePickedFiles(list: FileList | File[]) {
+    const picked = Array.from(list);
+    if (!picked.length) return;
+    const imgFiles = picked.filter(isImageFile);
+    const otherFiles = picked.filter((f) => !isImageFile(f));
+    if (imgFiles.length) addImageFiles(imgFiles);
+    if (otherFiles.length) void upload(otherFiles);
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    handlePickedFiles(e.dataTransfer.files);
+  }
 
   const fileCount = files.uploads.length + files.outputs.length;
   const blocks = useMemo(() => groupChatBlocks(items, running), [items, running]);
@@ -483,15 +502,15 @@ export default function Chat({ conv, cfg, settings, onChangeSettings, onChanged,
             </div>
           )}
           <div className="flex items-end gap-2 rounded-2xl border border-line bg-card p-2 focus-within:border-accent">
-            <input ref={picker} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
-            <button onClick={() => picker.current?.click()} className="rounded-lg px-3 py-2 text-sm hover:bg-panel" aria-label="Attach a file">Attach</button>
+            <input ref={picker} type="file" multiple hidden onChange={(e) => { if (e.target.files) handlePickedFiles(e.target.files); e.target.value = ''; }} />
+            <button type="button" onClick={() => picker.current?.click()} className="rounded-lg px-3 py-2 text-sm hover:bg-panel" aria-label="Attach a file or image">Attach</button>
             <textarea ref={box} rows={1} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} onPaste={onPaste}
               placeholder="Describe your BW release, SPS, DB, and target—or attach an inventory export" aria-label="Your migration question"
               className="max-h-52 min-h-[2.5rem] flex-1 resize-none bg-transparent px-1 py-2 outline-none" />
             {running ? (
               <button onClick={() => void api.stop(conv.id)} className="rounded-lg border border-line px-4 py-2">Stop</button>
             ) : (
-              <button onClick={() => void send()} disabled={!input.trim()} className="rounded-lg bg-accent px-4 py-2 font-medium text-white disabled:opacity-40">Send</button>
+              <button onClick={() => void send()} disabled={!input.trim() && images.length === 0} className="rounded-lg bg-accent px-4 py-2 font-medium text-white disabled:opacity-40">Send</button>
             )}
           </div>
           {cfg && onChangeSettings && (

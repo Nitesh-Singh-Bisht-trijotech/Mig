@@ -26,7 +26,7 @@ class Creds(BaseModel):
 
 
 class MessageIn(BaseModel):
-    text: str = Field(min_length=1)
+    text: str = ""
     approve: bool = True
     max_steps: int = 0
     images: list[str] = Field(default_factory=list, max_length=5)
@@ -461,12 +461,17 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
     @app.post("/api/conversations/{cid}/messages")
     async def send(cid: str, body: MessageIn, user=Depends(current_user)):
         conv = owned(cid, user)
+        text = body.text.strip()
+        if not text and not body.images:
+            raise HTTPException(422, "Message text or image is required.")
+        if not text:
+            text = "Analyze the attached image(s)."
         ms = body.max_steps
         if s.max_steps_cap > 0 and (ms <= 0 or ms > s.max_steps_cap):
             ms = s.max_steps_cap
         loop, queue = asyncio.get_running_loop(), asyncio.Queue()
         try:
-            runner.start(conv, user["id"], body.text, body.approve, ms, loop, queue,
+            runner.start(conv, user["id"], text, body.approve, ms, loop, queue,
                          images=body.images, model=body.model, thinking=body.thinking)
         except Busy as e:
             raise HTTPException(e.status, str(e))
