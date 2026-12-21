@@ -38,6 +38,7 @@ Every generated object must be saved as its own `.json` file (matching SAP Datas
 ## References
 - `references/csn-object-schemas.md`
 - `references/bw-to-csn-mapping-rules.md`
+- `references/lineage-and-impact-analysis.md` (Datasphere Impact & Lineage Analysis + unified BW → Datasphere object/column lineage)
 
 ## Guardrails
 - **Never use SAP BW Bridge** (`bw-bridge` is excluded). Target Greenfield SAP Datasphere + SAC (or BDC Data Products where requested).

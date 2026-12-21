@@ -157,6 +157,19 @@ class DB:
 
         return self._run(_op)
 
+    def exec_many(self, sql: str, params_seq):
+        q = _pg_sql(sql)
+        rows = list(params_seq)
+        if not rows:
+            return
+
+        def _op(conn):
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.executemany(q, rows)
+
+        return self._run(_op)
+
     def one(self, sql: str, args=()):
         q = _pg_sql(sql)
         return self._run(lambda conn: conn.execute(q, args).fetchone())
@@ -177,6 +190,31 @@ def save_file_blob(db, conv_id: str, kind: str, path: str, content: bytes, modif
         "ON CONFLICT(conv_id, kind, path) DO UPDATE SET content=EXCLUDED.content, size=EXCLUDED.size, modified=EXCLUDED.modified",
         (conv_id, kind, path, content, len(content), ts),
     )
+
+
+def save_file_blobs(db, conv_id: str, kind: str, items, *, max_rows: int = 100, max_bytes: int = 4 * 1024 * 1024) -> None:
+    """Persist multiple uploaded or generated files in chunked transactions."""
+    sql = (
+        "INSERT INTO file_blobs(conv_id, kind, path, content, size, modified) VALUES (?,?,?,?,?,?) "
+        "ON CONFLICT(conv_id, kind, path) DO UPDATE SET content=EXCLUDED.content, size=EXCLUDED.size, modified=EXCLUDED.modified"
+    )
+    if not hasattr(db, "exec_many"):
+        for path, content, modified in items:
+            save_file_blob(db, conv_id, kind, path, content, modified)
+        return
+
+    now = time.time()
+    batch, batch_bytes = [], 0
+    for path, content, modified in items:
+        ts = now if modified is None else modified
+        size = len(content)
+        if batch and (len(batch) >= max_rows or batch_bytes + size > max_bytes):
+            db.exec_many(sql, batch)
+            batch, batch_bytes = [], 0
+        batch.append((conv_id, kind, path, content, size, ts))
+        batch_bytes += size
+    if batch:
+        db.exec_many(sql, batch)
 
 
 def list_file_blobs(db, conv_id: str, kind: str) -> list[dict]:

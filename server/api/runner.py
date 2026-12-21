@@ -4,7 +4,7 @@ from collections import deque
 from pathlib import Path
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
-from .db import iter_file_blobs, save_file_blob
+from .db import iter_file_blobs, save_file_blobs
 from core.graph import build_graph, synthesize_partial_answer
 from core.prompt import load_system_prompt
 from core.qa import repair_dangling, sync_outputs
@@ -89,15 +89,56 @@ def clip_args(args):
     return {k: clip(v, 1500) if isinstance(v, str) else v for k, v in (args or {}).items()}
 
 
-def _sync_and_persist_outputs(db, cid, sb, out_dir, seen, show):
+def _sync_and_persist_outputs(db, cid, sb, out_dir, seen, show, on_status=None):
     """Sync new/changed sandbox outputs to out_dir and persist their bytes in PostgreSQL."""
-    saved = sync_outputs(sb, out_dir, seen, show)
+    saved = sync_outputs(sb, out_dir, seen, show, on_status=on_status)
+    if not saved:
+        return []
+    blob_items = []
     rel_paths = []
+    out_root = Path(out_dir).resolve()
     for p in saved:
-        rel = p.relative_to(out_dir).as_posix()
-        save_file_blob(db, cid, "outputs", rel, p.read_bytes(), p.stat().st_mtime)
+        rel = p.resolve().relative_to(out_root).as_posix()
+        blob_items.append((rel, p.read_bytes(), p.stat().st_mtime))
         rel_paths.append(rel)
+    if on_status is not None:
+        on_status(f"Saving {len(saved)} output file{'s' if len(saved) != 1 else ''}...")
+    save_file_blobs(db, cid, "outputs", blob_items)
     return rel_paths
+
+
+def _restore_outputs_if_needed(db, cid, entry, emit):
+    """Restore previously persisted outputs/ from PostgreSQL when a sandbox is new or recovered.
+    Seeds entry.seen so unchanged restored files are not immediately re-downloaded/re-inserted."""
+    sb = entry.sb
+    sb_rec = getattr(sb, "recoveries", 0)
+    if entry.restored_recovery == sb_rec:
+        return 0
+    if not hasattr(sb, "upload_batch"):
+        entry.restored_recovery = sb_rec
+        return 0
+    out_blobs = iter_file_blobs(db, cid, "outputs")
+    if not out_blobs:
+        entry.restored_recovery = sb_rec
+        return 0
+    emit("status", {"text": f"Restoring {len(out_blobs)} existing output file{'s' if len(out_blobs) != 1 else ''}..."})
+    try:
+        restored = sb.upload_batch(out_blobs, base_folder="outputs")
+    except Exception as e:
+        emit("notice", {"text": f"Could not restore previous outputs into the sandbox: {str(e)[:200]}"})
+        return 0
+    # Mark restored only after upload succeeds; seed entry.seen with remote signatures.
+    entry.restored_recovery = sb_rec
+    entry.seen.clear()
+    restored_paths = {f"outputs/{rel.replace(chr(92), '/')}" for rel, _ in out_blobs}
+    try:
+        current = sb.list_files("outputs")
+        for path, sig in current.items():
+            if path in restored_paths:
+                entry.seen[path] = sig
+    except Exception:
+        pass
+    return restored
 
 
 def default_llm_factory():
@@ -161,6 +202,7 @@ class Approvals:
 class Entry:
     def __init__(self, sb):
         self.sb, self.uploaded, self.seen, self.last, self.idempotency = sb, set(), {}, time.time(), {}
+        self.restored_recovery = -1
 
 
 class Registry:
@@ -201,6 +243,20 @@ class Registry:
     def close_all(self):
         for cid in list(self.entries):
             self.drop(cid)
+
+
+def _budget_exceeded(uncached_in_tokens: int, in_tokens: int, out_tokens: int, max_run_tokens: int) -> str | None:
+    """Enforce MAX_RUN_TOKENS on uncached input + output tokens, with a 4x raw safety cap."""
+    if max_run_tokens <= 0:
+        return None
+    uncached_total = uncached_in_tokens + out_tokens
+    raw_total = in_tokens + out_tokens
+    if uncached_total > max_run_tokens:
+        return f"token budget exceeded (uncached {uncached_total} > {max_run_tokens}; raw total {raw_total})"
+    raw_cap = max_run_tokens * 4
+    if raw_total > raw_cap:
+        return f"raw token safety cap exceeded ({raw_total} > {raw_cap}; uncached {uncached_total})"
+    return None
 
 
 class Runner:
@@ -335,12 +391,17 @@ class Runner:
                     if p.is_file() and p.name not in entry.uploaded:
                         sb.upload(p)
                         entry.uploaded.add(p.name)
+            restored_outputs = _restore_outputs_if_needed(db, cid, entry, emit)
             new = [r["name"] for r in db.all("SELECT name FROM files WHERE conv_id=? AND announced=0", (cid,))]
-            prefix = ""
+            notes = []
             if new:
-                prefix = "[System note: the user uploaded files, available in the sandbox at " + \
-                         ", ".join(f"uploads/{n}" for n in new) + "]\n"
+                notes.append("the user uploaded files, available in the sandbox at " +
+                             ", ".join(f"uploads/{n}" for n in new))
                 db.exec("UPDATE files SET announced=1 WHERE conv_id=?", (cid,))
+            if restored_outputs:
+                notes.append(f"{restored_outputs} previously generated output file{'s' if restored_outputs != 1 else ''} "
+                             "from earlier turns were restored into outputs/ in the sandbox")
+            prefix = f"[System note: {'; '.join(notes)}]\n" if notes else ""
 
             def approver(command):
                 return self.approvals.request(user_id, lambda aid: emit("approval_request", {"id": aid, "command": command}), cancel, conv_id=cid)
@@ -401,6 +462,8 @@ class Runner:
             streamed_text = False
             streamed_thought = False
             in_tokens = 0
+            uncached_in_tokens = 0
+            cache_read_tokens = 0
             out_tokens = 0
             iterations = 0
             tool_calls_count = 0
@@ -448,8 +511,13 @@ class Runner:
                                         tc_names[tc["id"]] = tc["name"]
                                         tool_calls_count += 1
                                     um = getattr(m, "usage_metadata", None) or {}
-                                    in_tokens += int(um.get("input_tokens") or 0)
-                                    out_tokens += int(um.get("output_tokens") or 0)
+                                    call_in = int(um.get("input_tokens") or 0)
+                                    call_out = int(um.get("output_tokens") or 0)
+                                    call_cache_read = int((um.get("input_token_details") or {}).get("cache_read") or 0)
+                                    in_tokens += call_in
+                                    out_tokens += call_out
+                                    cache_read_tokens += call_cache_read
+                                    uncached_in_tokens += max(0, call_in - call_cache_read)
                                 elif m.type == "tool":
                                     tname = tc_names.get(m.tool_call_id, "tool")
                                     content_str = text_of(m.content)
@@ -464,12 +532,17 @@ class Runner:
                             if node == "agent":
                                 streamed_text = False
                                 streamed_thought = False
-                                if max_run_tokens > 0 and (in_tokens + out_tokens) > max_run_tokens:
-                                    stop_reason = f"token budget exceeded ({in_tokens + out_tokens} > {max_run_tokens})"
+                                reason = _budget_exceeded(uncached_in_tokens, in_tokens, out_tokens, max_run_tokens)
+                                if reason:
+                                    stop_reason = reason
                             elif node == "tools":
-                                mid_saved = _sync_and_persist_outputs(db, cid, sb, out_dir, entry.seen, lambda _: None)
+                                mid_saved = _sync_and_persist_outputs(
+                                    db, cid, sb, out_dir, entry.seen, lambda _: None,
+                                    on_status=lambda msg: emit("status", {"text": msg}),
+                                )
                                 if mid_saved:
                                     emit("files", {"saved": mid_saved})
+                                emit("status", {"text": "Working..."})
                         if stop_reason:
                             break
                     if cancel.is_set():
@@ -543,6 +616,7 @@ class Runner:
             saved = _sync_and_persist_outputs(
                 db, cid, sb, out_dir, entry.seen,
                 lambda msg: emit("notice", {"text": msg.strip()}) if "could not" in msg else None,
+                on_status=lambda msg: emit("status", {"text": msg}),
             )
             if saved:
                 emit("files", {"saved": saved})

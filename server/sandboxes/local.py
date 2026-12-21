@@ -132,6 +132,20 @@ class Sandbox:
         shutil.copyfile(src, dest)
         return f"uploads/{src.name}"
 
+    def upload_batch(self, items, base_folder="outputs"):
+        """Restore multiple (rel_path, content_bytes) pairs into <workspace>/<base_folder>/.
+        Returns the number of files restored."""
+        count = 0
+        for rel_path, content in items:
+            raw = str(rel_path).replace("\\", "/")
+            if not raw or raw.startswith("/") or "\x00" in raw:
+                raise PermissionError(f"path escapes {base_folder}: {rel_path}")
+            dest = self._safe(f"{base_folder}/{raw}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content.encode("utf-8") if isinstance(content, str) else bytes(content))
+            count += 1
+        return count
+
     def download(self, path, dest_dir):
         """Copy a file out of the workspace into dest_dir on your machine. Returns the new path."""
         src = self._safe(path)

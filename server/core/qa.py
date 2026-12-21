@@ -101,7 +101,7 @@ def handle_download(sb, command, dest_dir):
         return f"Download failed: {e}"
 
 
-def sync_outputs(sb, dest_dir, seen, show=print):
+def sync_outputs(sb, dest_dir, seen, show=print, on_status=None):
     """Copy new or changed files from the sandbox's outputs/ folder to dest_dir. Returns the saved paths."""
     saved = []
     try:
@@ -109,20 +109,44 @@ def sync_outputs(sb, dest_dir, seen, show=print):
     except Exception as e:  # never let a sync problem break the conversation
         show(f"  (could not check outputs/: {e})")
         return saved
+    changed = []
     for path, sig in current.items():
         if seen.get(path) == sig:
             continue
         rel = posixpath.relpath(path, "outputs")
-        if rel.startswith(".."):
+        if rel.startswith("..") or rel == "." or rel.startswith("/") or "\\" in rel:
             continue
+        changed.append((path, sig, rel))
+    if not changed:
+        return saved
+
+    if on_status is not None:
+        on_status(f"Syncing {len(changed)} output file{'s' if len(changed) != 1 else ''}...")
+
+    batch_ok = False
+    if hasattr(sb, "download_batch") and len(changed) > 3:
         try:
-            out = sb.download(path, Path(dest_dir) / Path(rel).parent)
+            sig_by_path = {path: sig for path, sig, _ in changed}
+            downloaded = sb.download_batch([path for path, _, _ in changed], dest_dir, base_folder="outputs")
+            for path, out in downloaded.items():
+                if path in sig_by_path:
+                    seen[path] = sig_by_path[path]
+                saved.append(out)
+                show(f"  saved to {out}")
+            batch_ok = True
         except Exception as e:
-            show(f"  (could not download {path}: {e})")
-            continue
-        seen[path] = sig
-        saved.append(out)
-        show(f"  saved to {out}")
+            show(f"  (could not batch-download outputs/: {e}; falling back per file)")
+
+    if not batch_ok:
+        for path, sig, rel in changed:
+            try:
+                out = sb.download(path, Path(dest_dir) / Path(rel).parent)
+            except Exception as e:
+                show(f"  (could not download {path}: {e})")
+                continue
+            seen[path] = sig
+            saved.append(out)
+            show(f"  saved to {out}")
     return saved
 
 

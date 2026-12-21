@@ -65,6 +65,16 @@ def _normalize_domain(domain: str | None) -> str | None:
     return aliases.get(d, d)
 
 
+def _short_desc(text: str, max_chars: int = 120) -> str:
+    s = " ".join((text or "").split())
+    if not s:
+        return ""
+    first = re.split(r"(?<=[.!?])\s+", s, maxsplit=1)[0]
+    if len(first) <= max_chars:
+        return first
+    return first[: max_chars - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+
 class SkillRegistry:
     """Indexes SKILL.md and references/*.md files under server/skills/."""
 
@@ -137,7 +147,7 @@ class SkillRegistry:
             if s.domain != current_dom:
                 current_dom = s.domain
                 lines.append(f"### {DOMAIN_LABELS.get(current_dom, current_dom)}")
-            lines.append(f"- `{s.rel_path}`: {s.description}")
+            lines.append(f"- `{s.rel_path}`: {_short_desc(s.description)}")
         return "\n".join(lines)
 
     def list_skills(self, domain: str | None = None) -> str:

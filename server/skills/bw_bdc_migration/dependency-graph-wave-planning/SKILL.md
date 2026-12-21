@@ -15,6 +15,7 @@ Enable Agents A, C, and G to analyze end-to-end lineage graphs across SAP BW and
 
 ## References
 - `references/graph-model-and-algorithms.md`
+- Cross-system target bridge: `bdc/datasphere-csn-generation/references/lineage-and-impact-analysis.md` (Datasphere Impact & Lineage Analysis + BW → Datasphere object/column lineage schema)
 
 ## Output requirements
 - Prioritize **business usage and downstream consumer impact** over raw object counts.

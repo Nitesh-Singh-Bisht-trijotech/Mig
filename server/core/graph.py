@@ -1,7 +1,7 @@
 """LangGraph version of the harness: agent node <-> tools node, with a checkpointer for memory."""
 import random, re, time
 from typing import Annotated
-from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage, RemoveMessage
+from langchain_core.messages import AIMessage, SystemMessage, HumanMessage, ToolMessage, RemoveMessage
 from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
@@ -298,36 +298,136 @@ def estimate_tokens(messages) -> int:
 
 
 PRESERVED_COMPACT_TOOLS = frozenset({"read_skill", "read_reference"})
+MAX_PRESERVED_SKILL_READS = 3
+COMPACT_ARG_FIELDS = frozenset({"content", "target", "replacement"})
+COMPACT_ARG_MIN_CHARS = 400
 
 
-def _tool_names_by_id(messages) -> dict[str, str]:
-    names: dict[str, str] = {}
+def _tool_calls_by_id(messages) -> dict[str, dict]:
+    calls: dict[str, dict] = {}
     for m in messages:
         if getattr(m, "type", "") == "ai":
             for tc in getattr(m, "tool_calls", None) or []:
-                if isinstance(tc, dict) and tc.get("id") and tc.get("name"):
-                    names[tc["id"]] = tc["name"]
-    return names
+                if isinstance(tc, dict) and tc.get("id"):
+                    calls[tc["id"]] = tc
+    return calls
 
 
-def _clear_old_tool_outputs(older_messages):
-    """Stage 1 compaction: replace verbose older ToolMessage contents with short placeholders,
-    preserving skill and schema reference outputs so schema contracts stay in context."""
-    names_by_id = _tool_names_by_id(older_messages)
+def _skill_read_key(tc: dict | None) -> tuple[str, str, str] | None:
+    if not tc:
+        return None
+    name = tc.get("name") or ""
+    if name not in PRESERVED_COMPACT_TOOLS:
+        return None
+    args = tc.get("args") or {}
+    return (
+        name,
+        str(args.get("skill") or "").strip().lower(),
+        str(args.get("reference") or "").strip().lower(),
+    )
+
+
+def _compact_ai_message(m):
+    """Shrink bulky older write_file/edit_file args and strip old reasoning_content."""
+    changed = False
+    new_tcs = []
+    for tc in getattr(m, "tool_calls", None) or []:
+        if not isinstance(tc, dict):
+            new_tcs.append(tc)
+            continue
+        args = tc.get("args") or {}
+        if tc.get("name") in ("write_file", "edit_file") and isinstance(args, dict):
+            new_args = dict(args)
+            tc_changed = False
+            for field in COMPACT_ARG_FIELDS:
+                val = new_args.get(field)
+                if isinstance(val, str) and len(val) > COMPACT_ARG_MIN_CHARS:
+                    new_args[field] = f"[compacted: {len(val)} chars]"
+                    tc_changed = True
+            if tc_changed:
+                new_tcs.append({**tc, "args": new_args})
+                changed = True
+                continue
+        new_tcs.append(tc)
+
+    ak = dict(getattr(m, "additional_kwargs", None) or {})
+    if "reasoning_content" in ak:
+        ak.pop("reasoning_content", None)
+        changed = True
+
+    if not changed:
+        return m, False
+    kwargs = {
+        "content": getattr(m, "content", ""),
+        "tool_calls": new_tcs,
+        "additional_kwargs": ak,
+        "id": getattr(m, "id", None),
+    }
+    if getattr(m, "name", None):
+        kwargs["name"] = m.name
+    if getattr(m, "usage_metadata", None) is not None:
+        kwargs["usage_metadata"] = m.usage_metadata
+    return AIMessage(**kwargs), True
+
+
+def _clear_old_tool_outputs(older_messages, recent_messages=()):
+    """Stage 1 compaction:
+    - Replace verbose older ToolMessage contents with short placeholders.
+    - Deduplicate read_skill/read_reference outputs and keep at most the
+      MAX_PRESERVED_SKILL_READS most recent unique reads in older_messages.
+    - Shrink bulky older write_file/edit_file tool_calls args and drop old reasoning_content.
+    """
+    all_messages = list(older_messages) + list(recent_messages)
+    calls_by_id = _tool_calls_by_id(all_messages)
+
+    # Track the latest position of every (tool, skill, reference) across all messages.
+    latest_skill_idx: dict[tuple[str, str, str], int] = {}
+    for idx, m in enumerate(all_messages):
+        if getattr(m, "type", "") == "tool":
+            key = _skill_read_key(calls_by_id.get(getattr(m, "tool_call_id", "")))
+            if key is not None:
+                latest_skill_idx[key] = idx
+
+    # Keep at most MAX_PRESERVED_SKILL_READS most recent unique skill/ref reads in older_messages.
+    older_unique_keys = [
+        (idx, key)
+        for key, idx in latest_skill_idx.items()
+        if idx < len(older_messages)
+    ]
+    older_unique_keys.sort(key=lambda pair: pair[0], reverse=True)
+    kept_older_skill_idxs = {idx for idx, _ in older_unique_keys[:MAX_PRESERVED_SKILL_READS]}
+
     cleared = []
     updates = []
-    for m in older_messages:
-        tcid = getattr(m, "tool_call_id", "")
-        tname = getattr(m, "name", None) or names_by_id.get(tcid, "")
-        if getattr(m, "type", "") == "tool" and _msg_chars(m) > 200 and tname not in PRESERVED_COMPACT_TOOLS:
-            preview = str(getattr(m, "content", ""))[:120].replace("\n", " ")
-            new_m = ToolMessage(
-                content=f"[cleared tool output: {preview}...]",
-                tool_call_id=tcid,
-                id=getattr(m, "id", None),
+    for idx, m in enumerate(older_messages):
+        mtype = getattr(m, "type", "")
+        if mtype == "tool":
+            tcid = getattr(m, "tool_call_id", "")
+            tc = calls_by_id.get(tcid)
+            tname = getattr(m, "name", None) or (tc.get("name") if tc else "")
+            skey = _skill_read_key(tc)
+            preserve = (
+                skey is not None
+                and latest_skill_idx.get(skey) == idx
+                and idx in kept_older_skill_idxs
             )
+            if _msg_chars(m) > 200 and (tname not in PRESERVED_COMPACT_TOOLS or not preserve):
+                preview = str(getattr(m, "content", ""))[:120].replace("\n", " ")
+                label = f"cleared older {tname} output" if tname in PRESERVED_COMPACT_TOOLS else "cleared tool output"
+                new_m = ToolMessage(
+                    content=f"[{label}: {preview}...]",
+                    tool_call_id=tcid,
+                    id=getattr(m, "id", None),
+                )
+                cleared.append(new_m)
+                if getattr(m, "id", None):
+                    updates.append(new_m)
+            else:
+                cleared.append(m)
+        elif mtype == "ai":
+            new_m, changed = _compact_ai_message(m)
             cleared.append(new_m)
-            if getattr(m, "id", None):
+            if changed and getattr(new_m, "id", None):
                 updates.append(new_m)
         else:
             cleared.append(m)
@@ -401,8 +501,8 @@ def compact_messages(messages, llm, max_chars: int, max_tokens: int = 0, return_
 
     older, recent = messages[:split], messages[split:]
 
-    # Stage 1: Lightweight tool-result clearing
-    cleared_older, tool_updates = _clear_old_tool_outputs(older)
+    # Stage 1: Lightweight tool-result, duplicate skill-read, and old arg clearing
+    cleared_older, tool_updates = _clear_old_tool_outputs(older, recent)
     stage1_msgs = cleared_older + list(recent)
     still_over_chars = max_chars > 0 and sum(_msg_chars(m) for m in stage1_msgs) > max_chars
     still_over_tokens = max_tokens > 0 and estimate_tokens(stage1_msgs) > int(max_tokens * 0.8)

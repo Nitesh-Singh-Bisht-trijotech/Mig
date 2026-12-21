@@ -111,3 +111,77 @@ def test_compact_messages_summarizes_long_history():
     compacted = compact_messages(msgs, llm, max_chars=500)
     assert len(compacted) < len(msgs)
     assert "Earlier conversation summary" in compacted[0].content
+
+
+def test_compact_clears_old_bulky_tool_call_args_and_reasoning():
+    from langchain_core.messages import ToolMessage
+    from core.graph import _clear_old_tool_outputs
+    big_content = "x" * 1000
+    ai = AIMessage(
+        id="ai-1",
+        content="",
+        additional_kwargs={"reasoning_content": "long internal chain of thought"},
+        tool_calls=[
+            {"id": "tc-1", "name": "write_file", "args": {"path": "work/gen.py", "content": big_content}},
+            {"id": "tc-2", "name": "read_file", "args": {"path": "work/a.json"}},
+        ],
+    )
+    tm1 = ToolMessage(id="tm-1", tool_call_id="tc-1", content="wrote 1000 chars")
+    tm2 = ToolMessage(id="tm-2", tool_call_id="tc-2", content="y" * 500)
+    cleared, updates = _clear_old_tool_outputs([ai, tm1, tm2], [])
+    compacted_ai = cleared[0]
+    assert "reasoning_content" not in compacted_ai.additional_kwargs
+    wf_tc = compacted_ai.tool_calls[0]
+    assert wf_tc["id"] == "tc-1" and wf_tc["name"] == "write_file"
+    assert wf_tc["args"]["path"] == "work/gen.py"
+    assert wf_tc["args"]["content"] == "[compacted: 1000 chars]"
+    assert "[cleared tool output:" in cleared[2].content
+    assert {u.id for u in updates} == {"ai-1", "tm-2"}
+
+
+def test_compact_deduplicates_and_caps_preserved_skill_reads():
+    from langchain_core.messages import ToolMessage
+    from core.graph import _clear_old_tool_outputs
+    older = []
+    # 4 unique reads + 1 duplicate of s1 (s1 read again later)
+    for idx, (s, ref) in enumerate([
+        ("bdc/csn", "a.md"),
+        ("bw/landscape", "b.md"),
+        ("bw/query", "c.md"),
+        ("bdc/csn", "a.md"),  # duplicate of idx 0
+        ("bw/odp", "d.md"),
+    ]):
+        tcid = f"tc-{idx}"
+        older.append(AIMessage(id=f"ai-{idx}", content="", tool_calls=[
+            {"id": tcid, "name": "read_reference", "args": {"skill": s, "reference": ref}},
+        ]))
+        older.append(ToolMessage(id=f"tm-{idx}", tool_call_id=tcid, content=f"SCHEMA-{idx} " + ("z" * 300)))
+
+    cleared, _ = _clear_old_tool_outputs(older, [])
+    tool_msgs = [m for m in cleared if m.type == "tool"]
+    # Duplicate at 0 and oldest unique at 1 should be cleared; latest 3 unique (2, 3, 4) stay intact
+    assert "cleared older read_reference output" in tool_msgs[0].content
+    assert "cleared older read_reference output" in tool_msgs[1].content
+    assert tool_msgs[2].content.startswith("SCHEMA-2 ")
+    assert tool_msgs[3].content.startswith("SCHEMA-3 ")
+    assert tool_msgs[4].content.startswith("SCHEMA-4 ")
+
+
+def test_skills_compact_index_is_short():
+    from core.skills_loader import get_skill_registry
+    reg = get_skill_registry()
+    assert reg.available
+    idx = reg.compact_index()
+    # Previously 14,484 chars; shortened index should be well under half
+    assert len(idx) < 7000
+    assert "bdc/datasphere-csn-generation" in idx
+
+
+def test_budget_exceeded_uses_uncached_tokens_and_raw_cap():
+    from api.runner import _budget_exceeded
+    assert _budget_exceeded(uncached_in_tokens=50000, in_tokens=1500000, out_tokens=10000, max_run_tokens=1000000) is None
+    msg = _budget_exceeded(uncached_in_tokens=995000, in_tokens=2000000, out_tokens=10000, max_run_tokens=1000000)
+    assert msg is not None and "uncached 1005000 > 1000000" in msg
+    raw_msg = _budget_exceeded(uncached_in_tokens=50000, in_tokens=4000001, out_tokens=1000, max_run_tokens=1000000)
+    assert raw_msg is not None and "raw token safety cap exceeded" in raw_msg
+    assert _budget_exceeded(uncached_in_tokens=9999999, in_tokens=9999999, out_tokens=9999999, max_run_tokens=0) is None

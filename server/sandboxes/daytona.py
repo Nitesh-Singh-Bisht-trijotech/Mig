@@ -1,10 +1,10 @@
 """Daytona backend. Same interface as sandbox.Sandbox: run(), write_file(), read_file(), close().
 If the remote sandbox expires or is deleted mid-session, it is recreated and your uploads are re-sent."""
-import posixpath, shlex
+import io, json, posixpath, secrets, shlex, tarfile
 from pathlib import Path
 from core import config
 
-MAX_OUT = 8000
+MAX_OUT = config.env_int("SANDBOX_MAX_OUT", 6000)
 RECOVERED_NOTE = ("\nNOTE: the previous sandbox had expired. A new empty sandbox was created and the user's "
                   "uploaded files were re-uploaded. Files you created earlier (reports, outputs) are gone; "
                   "recreate them if needed.")
@@ -149,6 +149,99 @@ class DaytonaSandbox:
             self._uploaded.append(str(src))
         return rel
 
+    def upload_batch(self, items, base_folder="outputs"):
+        """Restore multiple (rel_path, content_bytes) pairs into base_folder via one tar.gz upload.
+        Returns the number of files restored."""
+        safe_base = self._safe(base_folder)
+        validated = []
+        for rel_path, content in items:
+            raw = str(rel_path).replace("\\", "/")
+            if not raw or raw.startswith("/") or "\x00" in raw:
+                raise PermissionError(f"path escapes {base_folder}: {rel_path}")
+            norm = posixpath.normpath(raw)
+            if norm in ("", ".", "..") or norm.startswith("../") or norm.startswith("/"):
+                raise PermissionError(f"path escapes {base_folder}: {rel_path}")
+            if isinstance(content, str):
+                content = content.encode("utf-8")
+            validated.append((norm, bytes(content)))
+        if not validated:
+            return 0
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            for norm, data in validated:
+                info = tarfile.TarInfo(name=norm)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        archive_bytes = buf.getvalue()
+
+        token = secrets.token_hex(6)
+        bundle_name = f".restore_bundle_{token}.tar.gz"
+        unpack_script = (
+            "import json, os, posixpath, tarfile\n"
+            f"base={safe_base!r}; bundle={bundle_name!r}\n"
+            "base_abs = os.path.abspath(base)\n"
+            "os.makedirs(base_abs, exist_ok=True)\n"
+            "restored = 0\n"
+            "try:\n"
+            "    with tarfile.open(bundle, 'r:gz') as tf:\n"
+            "        for m in tf.getmembers():\n"
+            "            if not m.isfile():\n"
+            "                continue\n"
+            "            name = posixpath.normpath(m.name.replace('\\\\', '/'))\n"
+            "            if name.startswith('/') or name in ('', '.', '..') or name.startswith('../'):\n"
+            "                continue\n"
+            "            dest = os.path.abspath(os.path.join(base_abs, name))\n"
+            "            if dest != base_abs and not dest.startswith(base_abs + os.sep):\n"
+            "                continue\n"
+            "            src_f = tf.extractfile(m)\n"
+            "            if src_f is None:\n"
+            "                continue\n"
+            "            os.makedirs(os.path.dirname(dest), exist_ok=True)\n"
+            "            with open(dest, 'wb') as out_f:\n"
+            "                out_f.write(src_f.read())\n"
+            "            restored += 1\n"
+            "    print(json.dumps({'restored': restored}))\n"
+            "finally:\n"
+            "    if os.path.exists(bundle):\n"
+            "        os.remove(bundle)\n"
+        )
+        cmd = f"python3 -c {shlex.quote(unpack_script)}"
+
+        def go(sb):
+            try:
+                sb.fs.upload_file(archive_bytes, bundle_name)
+                try:
+                    r = sb.process.exec(cmd, timeout=self.timeout)
+                except TypeError:  # an SDK version without a timeout argument
+                    r = sb.process.exec(cmd)
+                if getattr(r, "exit_code", 0) != 0:
+                    raise RuntimeError(f"restore archive failed: {getattr(r, 'result', '')[:300]}")
+                return getattr(r, "result", "") or ""
+            finally:
+                cleanup = (
+                    f"python3 -c \"import os; "
+                    f"os.path.exists({bundle_name!r}) and os.remove({bundle_name!r})\""
+                )
+                try:
+                    sb.process.exec(cleanup, timeout=15)
+                except TypeError:
+                    try:
+                        sb.process.exec(cleanup)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+
+        out = self._call(go)
+        try:
+            for line in reversed(out.splitlines()):
+                if line.strip().startswith("{"):
+                    return int(json.loads(line).get("restored", len(validated)))
+        except Exception:
+            pass
+        return len(validated)
+
     def download(self, path, dest_dir):
         """Fetch a file from the remote sandbox into dest_dir on your machine. Returns the new path."""
         try:
@@ -163,6 +256,103 @@ class DaytonaSandbox:
         out = Path(dest_dir) / posixpath.basename(path)
         out.write_bytes(data)  # bytes, so binary files survive
         return out
+
+    def download_batch(self, paths, dest_dir, base_folder="outputs"):
+        """Fetch multiple files from base_folder in one tar.gz transfer. Returns {sandbox_path: local_Path}."""
+        safe_base = self._safe(base_folder)
+        validated = []
+        for p in paths:
+            sp = self._safe(p)
+            rel = posixpath.relpath(sp, safe_base)
+            if rel.startswith("..") or rel == ".":
+                raise PermissionError(f"path escapes {base_folder}: {p}")
+            validated.append((sp, rel))
+        if not validated:
+            return {}
+        if len(validated) <= 3:
+            out = {}
+            for sp, rel in validated:
+                try:
+                    out[sp] = self.download(sp, Path(dest_dir) / Path(rel).parent)
+                except FileNotFoundError:
+                    continue
+            return out
+
+        token = secrets.token_hex(6)
+        manifest_name = f".sync_manifest_{token}.json"
+        bundle_name = f".sync_bundle_{token}.tar.gz"
+        rels = [rel for _, rel in validated]
+        rel_to_sp = {rel: sp for sp, rel in validated}
+
+        pack_script = (
+            "import json, os, tarfile\n"
+            f"base={safe_base!r}; manifest={manifest_name!r}; bundle={bundle_name!r}\n"
+            "try:\n"
+            "    with open(manifest, 'r', encoding='utf-8') as f:\n"
+            "        rels = json.load(f)\n"
+            "    packed = 0\n"
+            "    with tarfile.open(bundle, 'w:gz') as tf:\n"
+            "        for rel in rels:\n"
+            "            full = os.path.join(base, rel)\n"
+            "            if os.path.isfile(full) and not os.path.islink(full):\n"
+            "                tf.add(full, arcname=rel, recursive=False)\n"
+            "                packed += 1\n"
+            "    print(json.dumps({'packed': packed}))\n"
+            "finally:\n"
+            "    if os.path.exists(manifest):\n"
+            "        os.remove(manifest)\n"
+        )
+        cmd = f"python3 -c {shlex.quote(pack_script)}"
+
+        def go(sb):
+            try:
+                sb.fs.upload_file(json.dumps(rels).encode("utf-8"), manifest_name)
+                try:
+                    r = sb.process.exec(cmd, timeout=self.timeout)
+                except TypeError:  # an SDK version without a timeout argument
+                    r = sb.process.exec(cmd)
+                if getattr(r, "exit_code", 0) != 0:
+                    raise RuntimeError(f"batch archive failed: {getattr(r, 'result', '')[:300]}")
+                return sb.fs.download_file(bundle_name)
+            finally:
+                cleanup = (
+                    f"python3 -c \"import os; "
+                    f"[os.remove(p) for p in ({manifest_name!r}, {bundle_name!r}) if os.path.exists(p)]\""
+                )
+                try:
+                    sb.process.exec(cleanup, timeout=15)
+                except TypeError:
+                    try:
+                        sb.process.exec(cleanup)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+
+        data = self._call(go)
+        if isinstance(data, str):
+            data = data.encode()
+
+        dest_root = Path(dest_dir).resolve()
+        dest_root.mkdir(parents=True, exist_ok=True)
+        saved = {}
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                name = posixpath.normpath(member.name.replace("\\", "/"))
+                if name.startswith("/") or name == ".." or name.startswith("../") or name not in rel_to_sp:
+                    continue
+                target = (dest_root / name).resolve()
+                if target != dest_root and dest_root not in target.parents:
+                    continue
+                src_f = tf.extractfile(member)
+                if src_f is None:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(src_f.read())
+                saved[rel_to_sp[name]] = target
+        return saved
 
     def list_files(self, folder="outputs"):
         """Return {relative_path: (size, mtime)} for every file under folder in the remote sandbox."""

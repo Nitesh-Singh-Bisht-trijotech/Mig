@@ -34,6 +34,8 @@ export const api = {
   createConv: (projectId?: string | null) => req<Conv>('/api/conversations', send('POST', projectId ? { project_id: projectId } : undefined)),
   renameConv: (id: string, title: string) => req<{ ok: boolean }>(`/api/conversations/${id}`, send('PATCH', { title })),
   pinConv: (id: string, pinned: boolean) => req<{ ok: boolean }>(`/api/conversations/${id}`, send('PATCH', { pinned })),
+  updateConv: (id: string, data: { title?: string; pinned?: boolean; project_id?: string | null }) =>
+    req<{ ok: boolean }>(`/api/conversations/${id}`, send('PATCH', data)),
   forkConv: (id: string, upToIndex?: number) =>
     req<Conv>(`/api/conversations/${id}/fork`, send('POST', upToIndex !== undefined ? { up_to_index: upToIndex } : undefined)),
   deleteConv: (id: string) => req<{ ok: boolean }>(`/api/conversations/${id}`, send('DELETE')),
