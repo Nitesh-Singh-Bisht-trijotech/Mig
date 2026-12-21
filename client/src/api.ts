@@ -67,6 +67,17 @@ export const fileUrl = (id: string, kind: 'uploads' | 'outputs', path: string) =
 export const zipUrl = (id: string, kind: 'uploads' | 'outputs') =>
   `/api/conversations/${id}/files/${kind}.zip`;
 
+export async function fetchFileText(
+  id: string,
+  kind: 'uploads' | 'outputs',
+  path: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const res = await fetch(fileUrl(id, kind, path), { credentials: 'same-origin', signal });
+  if (!res.ok) throw new Error(await errText(res));
+  return res.text();
+}
+
 export type SseHandler = (event: string, data: Record<string, any>) => void;
 
 async function readSse(res: Response, onEvent: SseHandler): Promise<void> {

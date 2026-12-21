@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { fileUrl, zipUrl } from './api';
+import { getFilePreviewMeta } from './FilePreviewPanel';
 import {
   IconChevronDown,
   IconDownload,
+  IconEye,
   IconFile,
   IconFileArchive,
   IconFileCode,
@@ -21,7 +23,7 @@ const formatSize = (n: number) =>
 function fileIcon(name: string) {
   const lower = name.toLowerCase();
   if (/\.(zip|tar|gz|7z|rar)$/.test(lower)) return <IconFileArchive className="h-3.5 w-3.5 shrink-0 text-warn" />;
-  if (/\.(json|sql|py|ts|tsx|js|jsx|html|css|xml|ya?ml)$/.test(lower)) {
+  if (/\.(json|jsonc|csn|sql|ddl|dml|abap|cds|py|ts|tsx|mts|cts|js|jsx|mjs|cjs|html?|css|scss|less|xml|xsl|xslt|xsd|svg|ya?ml|toml|ini|cfg|conf|sh|bash|zsh|ps1|bat|cmd|go|rs|java|kt|c|h|cpp|hpp|cs|rb|php|swift|graphql|gql)$/.test(lower)) {
     return <IconFileCode className="h-3.5 w-3.5 shrink-0 text-accent" />;
   }
   if (/\.(md|txt|csv|pdf|docx?|xlsx?)$/.test(lower)) {
@@ -35,20 +37,57 @@ function FileRow({
   kind,
   file,
   label,
+  onPreview,
+  active,
 }: {
   id: string;
   kind: 'uploads' | 'outputs';
   file: FileInfo;
   label?: string;
+  onPreview?: (file: FileInfo) => void;
+  active?: boolean;
 }) {
   const displayName = label ?? file.path;
+  const canPreview = Boolean(onPreview && kind === 'outputs' && getFilePreviewMeta(file.path));
+
   return (
-    <li className="group flex items-center gap-2 rounded-lg border border-transparent bg-card px-2.5 py-1.5 text-sm transition-colors hover:border-line">
-      {fileIcon(displayName)}
-      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink" title={file.path}>
-        {displayName}
-      </span>
-      <span className="shrink-0 font-mono text-[10px] text-muted">{formatSize(file.size)}</span>
+    <li
+      className={`group flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm transition-colors ${
+        active
+          ? 'border-accent/60 bg-accent/10'
+          : canPreview
+            ? 'border-transparent bg-card hover:border-accent/50'
+            : 'border-transparent bg-card hover:border-line'
+      }`}
+    >
+      {canPreview ? (
+        <button
+          type="button"
+          onClick={() => onPreview?.(file)}
+          title={`Preview ${file.path}`}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none"
+        >
+          {fileIcon(displayName)}
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink">
+            {displayName}
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-muted group-hover:hidden">
+            {formatSize(file.size)}
+          </span>
+          <span className="hidden shrink-0 items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent group-hover:inline-flex">
+            <IconEye className="h-3 w-3" />
+            <span>Preview</span>
+          </span>
+        </button>
+      ) : (
+        <>
+          {fileIcon(displayName)}
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink" title={file.path}>
+            {displayName}
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-muted">{formatSize(file.size)}</span>
+        </>
+      )}
       <a
         href={fileUrl(id, kind, file.path)}
         download
@@ -103,12 +142,16 @@ function FolderBranch({
   node,
   defaultOpen,
   forceExpand,
+  onPreviewFile,
+  activePreviewPath,
 }: {
   id: string;
   kind: 'uploads' | 'outputs';
   node: TreeNode;
   defaultOpen: boolean;
   forceExpand: boolean | null;
+  onPreviewFile?: (file: FileInfo) => void;
+  activePreviewPath?: string | null;
 }) {
   const [localOpen, setLocalOpen] = useState(defaultOpen);
   const open = forceExpand !== null ? forceExpand : localOpen;
@@ -145,6 +188,8 @@ function FolderBranch({
                 node={child}
                 defaultOpen={countTreeFiles(child) <= 6}
                 forceExpand={forceExpand}
+                onPreviewFile={onPreviewFile}
+                activePreviewPath={activePreviewPath}
               />
             ))}
           {node.files.length > 0 && (
@@ -158,6 +203,8 @@ function FolderBranch({
                     kind={kind}
                     file={f}
                     label={f.path.split('/').pop()}
+                    onPreview={onPreviewFile}
+                    active={activePreviewPath === f.path}
                   />
                 ))}
             </ul>
@@ -175,6 +222,8 @@ function FileSection({
   files,
   empty,
   primaryZip,
+  onPreviewFile,
+  activePreviewPath,
 }: {
   id: string;
   kind: 'uploads' | 'outputs';
@@ -182,6 +231,8 @@ function FileSection({
   files: FileInfo[];
   empty: string;
   primaryZip?: boolean;
+  onPreviewFile?: (file: FileInfo) => void;
+  activePreviewPath?: string | null;
 }) {
   const [forceExpand, setForceExpand] = useState<boolean | null>(null);
   const tree = useMemo(() => buildTree(files), [files]);
@@ -234,7 +285,14 @@ function FileSection({
           {[...files]
             .sort((a, b) => a.path.localeCompare(b.path))
             .map((f) => (
-              <FileRow key={f.path} id={id} kind={kind} file={f} />
+              <FileRow
+                key={f.path}
+                id={id}
+                kind={kind}
+                file={f}
+                onPreview={onPreviewFile}
+                active={activePreviewPath === f.path}
+              />
             ))}
         </ul>
       ) : (
@@ -244,7 +302,14 @@ function FileSection({
               {tree.files
                 .sort((a, b) => a.path.localeCompare(b.path))
                 .map((f) => (
-                  <FileRow key={f.path} id={id} kind={kind} file={f} />
+                  <FileRow
+                    key={f.path}
+                    id={id}
+                    kind={kind}
+                    file={f}
+                    onPreview={onPreviewFile}
+                    active={activePreviewPath === f.path}
+                  />
                 ))}
             </ul>
           )}
@@ -258,6 +323,8 @@ function FileSection({
                 node={node}
                 defaultOpen={countTreeFiles(node) <= 8}
                 forceExpand={forceExpand}
+                onPreviewFile={onPreviewFile}
+                activePreviewPath={activePreviewPath}
               />
             ))}
         </div>
@@ -269,11 +336,15 @@ function FileSection({
 export default function FilesPanel({
   id,
   files,
+  onPreviewFile,
+  activePreviewPath,
   onClose,
   onCollapseDesktop,
 }: {
   id: string;
   files: Files;
+  onPreviewFile?: (file: FileInfo) => void;
+  activePreviewPath?: string | null;
   onClose?: () => void;
   onCollapseDesktop?: () => void;
 }) {
@@ -357,6 +428,8 @@ export default function FilesPanel({
           files={filteredOutputs}
           empty={q ? 'No output files match your filter.' : 'Per-object Datasphere CSN folders, migration plans, and reports created by the agent will appear here.'}
           primaryZip
+          onPreviewFile={onPreviewFile}
+          activePreviewPath={activePreviewPath}
         />
         <FileSection
           id={id}

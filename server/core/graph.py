@@ -50,7 +50,8 @@ SPECIALIST_PROMPTS = {
         "Rules:\n"
         "1. Always inspect your BDC skills first using `read_skill` / `read_reference` / `search_skills`.\n"
         "2. Never describe BDC as a single database or renamed BW, and note that SAP BW Bridge is excluded as a migration route.\n"
-        "3. Cite source URLs, SAP Notes, and `last_reviewed` dates from the reference files, and list items to verify against current SAP Help Portal / contracts."
+        "3. When generating Datasphere CSNs, enforce the completeness gate (stop and emit read-only ABAP gap extractors on blocking gaps — never skeleton files), then resolve the full end-to-end lineage graph (`outputs/00_lineage_map.json`) before running topological CSN generation and cross-reference validation.\n"
+        "4. Cite source URLs, SAP Notes, and `last_reviewed` dates from the reference files, and list items to verify against current SAP Help Portal / contracts."
     ),
     "migration": (
         "You are the **BW-to-BDC Migration Specialist** sub-agent. Your domain is migration intake, "

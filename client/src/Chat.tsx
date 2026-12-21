@@ -2,6 +2,7 @@ import { ClipboardEvent, DragEvent, KeyboardEvent, useCallback, useEffect, useMe
 import { api, attachStream, streamMessage } from './api';
 import ArtifactPanel from './ArtifactPanel';
 import { ApprovalDialog } from './Dialogs';
+import FilePreviewPanel from './FilePreviewPanel';
 import FilesPanel from './FilesPanel';
 import {
   IconArrowDown,
@@ -25,7 +26,7 @@ import {
 } from './icons';
 import MessageView from './Message';
 import { RuntimeProcess, type ProcessItem } from './RuntimeProcess';
-import type { AppConfig, Approval, Artifact, Conv, Files, Item, Settings, SkillsSummary } from './types';
+import type { AppConfig, Approval, Artifact, Conv, FileInfo, Files, Item, Settings, SkillsSummary } from './types';
 
 const MIGRATION_STARTERS = [
   {
@@ -154,6 +155,7 @@ export default function Chat({
   const [items, setItems] = useState<Item[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [activeArt, setActiveArt] = useState<{ id: string; version: number } | null>(null);
+  const [previewFile, setPreviewFile] = useState<FileInfo | null>(null);
   const [files, setFiles] = useState<Files>({ uploads: [], outputs: [] });
   const [input, setInput] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -177,7 +179,15 @@ export default function Chat({
 
   const note = useCallback((text: string, error = false) => setItems((p) => [...p, { kind: 'notice', text, error }]), []);
   const loadFiles = useCallback(() => { api.files(conv.id).then(setFiles).catch(() => undefined); }, [conv.id]);
-  const openArtifact = useCallback((id: string, version: number) => setActiveArt({ id, version }), []);
+  const openArtifact = useCallback((id: string, version: number) => {
+    setPreviewFile(null);
+    setActiveArt({ id, version });
+  }, []);
+  const openMarkdownPreview = useCallback((file: FileInfo) => {
+    setActiveArt(null);
+    setPreviewFile(file);
+    setShowFiles(false);
+  }, []);
 
   const flushPendingDelta = useCallback(() => {
     if (flushTimerRef.current !== null) {
@@ -213,6 +223,7 @@ export default function Chat({
     stickToBottomRef.current = true;
     setShowScrollBtn(false);
     setActiveArt(null);
+    setPreviewFile(null);
     api.history(conv.id).then(setItems).catch((e) => note((e as Error).message, true));
     api.artifacts(conv.id).then(setArtifacts).catch(() => undefined);
     loadFiles();
@@ -341,6 +352,7 @@ export default function Chat({
         };
         setArtifacts((p) => [...p.filter((a) => !(a.id === art.id && a.version === art.version)), art]);
         setActiveArt({ id: art.id, version: art.version });
+        setPreviewFile(null);
         setItems((p) => [...p, { kind: 'artifact', id: art.id, title: art.title, type: art.type, language: art.language, version: art.version }]);
         break;
       }
@@ -577,7 +589,14 @@ export default function Chat({
             {/* Mobile Files Drawer Toggle */}
             <button
               type="button"
-              onClick={() => setShowFiles((v) => !v)}
+              onClick={() => {
+                if (previewFile) {
+                  setPreviewFile(null);
+                  setShowFiles(true);
+                } else {
+                  setShowFiles((v) => !v);
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-panel lg:hidden"
               aria-expanded={showFiles}
             >
@@ -589,11 +608,18 @@ export default function Chat({
             {!activeArt && onToggleDesktopFiles && (
               <button
                 type="button"
-                onClick={onToggleDesktopFiles}
-                title={desktopFilesOpen ? 'Hide files panel' : 'Show files panel'}
-                aria-label={desktopFilesOpen ? 'Hide files panel' : 'Show files panel'}
+                onClick={() => {
+                  if (previewFile) {
+                    setPreviewFile(null);
+                    if (!desktopFilesOpen) onToggleDesktopFiles();
+                  } else {
+                    onToggleDesktopFiles();
+                  }
+                }}
+                title={previewFile ? 'Back to files panel' : desktopFilesOpen ? 'Hide files panel' : 'Show files panel'}
+                aria-label={previewFile ? 'Back to files panel' : desktopFilesOpen ? 'Hide files panel' : 'Show files panel'}
                 className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors lg:inline-flex ${
-                  desktopFilesOpen
+                  desktopFilesOpen && !previewFile
                     ? 'border-line bg-panel/70 text-ink'
                     : 'border-line bg-card text-muted hover:border-accent/40 hover:text-ink'
                 }`}
@@ -876,7 +902,7 @@ export default function Chat({
       </section>
 
       {/* Mobile backdrop for Files panel */}
-      {showFiles && !activeArt && (
+      {showFiles && !activeArt && !previewFile && (
         <div
           className="fixed inset-0 z-20 bg-black/45 backdrop-blur-[1px] animate-fade-in lg:hidden"
           onClick={() => setShowFiles(false)}
@@ -884,7 +910,7 @@ export default function Chat({
         />
       )}
 
-      {/* Right Panel: Artifact Viewer OR Files Panel */}
+      {/* Right Panel: Artifact Viewer OR Markdown Preview OR Files Panel */}
       {activeArt ? (
         <ArtifactPanel
           artifacts={artifacts}
@@ -892,6 +918,12 @@ export default function Chat({
           activeVersion={activeArt.version}
           onSelect={(id, version) => setActiveArt({ id, version })}
           onClose={() => setActiveArt(null)}
+        />
+      ) : previewFile ? (
+        <FilePreviewPanel
+          convId={conv.id}
+          file={files.outputs.find((f) => f.path === previewFile.path) ?? previewFile}
+          onClose={() => setPreviewFile(null)}
         />
       ) : (
         <aside
@@ -906,6 +938,8 @@ export default function Chat({
           <FilesPanel
             id={conv.id}
             files={files}
+            onPreviewFile={openMarkdownPreview}
+            activePreviewPath={null}
             onClose={() => setShowFiles(false)}
             onCollapseDesktop={onToggleDesktopFiles}
           />

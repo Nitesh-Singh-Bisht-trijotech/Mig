@@ -60,12 +60,46 @@ Use the existing edge taxonomy from `bw_bdc_migration/kb-architecture-and-schema
 
 ## 3. Object-Level & Column-Level Lineage Output Schema (`outputs/00_lineage_map.json`)
 
-When a user asks for lineage across BW and Datasphere (or as a companion to `00_csn_generation_manifest.json`), emit a machine-readable JSON linking source object/field → transformation logic → target CSN entity/element:
+`outputs/00_lineage_map.json` is a **mandatory pre-generation artifact** built by `work/build_lineage.py` (after the Completeness Gate and before `work/generate_csn.py`). It serves as the single source of truth for canonical target names, topological build order, cross-object references, and column-level mappings:
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "generated_from": "work/archive_index.json",
+  "name_registry": {
+    "BW:RSDS:0FI_GL_14": "RT_0FI_GL_14",
+    "BW:IOBJ:0COMP_CODE": "DIM_0COMP_CODE",
+    "BW:ADSO:ZFIGL_O1": "LT_ZFIGL_O1",
+    "BW:HCPR:HCPR_FIN": "VW_HCPR_FIN",
+    "BW:ELEM:FIN_PL": "AM_FIN_PL"
+  },
+  "topological_tiers": {
+    "tier_0_acquisition": ["RT_0FI_GL_14", "RF_0FI_GL_14"],
+    "tier_1_master_data": ["DIM_0COMP_CODE", "TXT_0COMP_CODE", "HIER_0GL_ACCOUNT"],
+    "tier_2_persistence": ["LT_ZFIGL_O1", "TF_ZFIGL_O1"],
+    "tier_3_views": ["VW_HCPR_FIN"],
+    "tier_4_analytic_models": ["AM_FIN_PL"],
+    "tier_5_consumption_ops_sec": ["SAC_FIN_PL", "TC_FIN_DAILY", "DAC_FIN_AUTH"]
+  },
+  "cycles": [
+    {
+      "members": ["ADSO:ZFIGL_O1", "TRFN:ZTRFN_SELF"],
+      "broken_edge": {"source": "ADSO:ZFIGL_O1", "target": "TRFN:ZTRFN_SELF", "edge_type": "LOOKS_UP"},
+      "cycle_detected": true,
+      "needs_review": true
+    }
+  ],
+  "unresolved_refs": [
+    {
+      "referenced_by": "BW:ADSO:ZFIGL_O1",
+      "missing_object": "BW:IOBJ:0FISCVARNT",
+      "edge_type": "READS",
+      "severity": "BLOCKING",
+      "abap_extractor": "outputs/abap_extractors/Z_BW_GAP_EXTRACT_IOBJ.abap"
+    }
+  ],
+  "orphan_candidates": [],
+  "duplicate_candidates": [],
   "object_lineage": [
     {
       "source_system": "BWD",
@@ -103,6 +137,14 @@ When a user asks for lineage across BW and Datasphere (or as a companion to `00_
   ]
 }
 ```
+
+### Approved Lineage Rules
+- **`name_registry`**: Sanitize and resolve collisions once per BW object before emitting any CSN reference (`[A-Za-z0-9_]`, max 100 chars for tables/views, max 60 chars for Analytic Models).
+- **`topological_tiers`**: Order all CSN generation and post-gen validation strictly from `tier_0_acquisition` through `tier_5_consumption_ops_sec` (with intra-tier ordering for `VW_*`→`VW_*` and `ADSO`→`ADSO` flows).
+- **`cycles`**: Break `LOOKS_UP` or self-load cycles only for topological ordering and mark `cycle_detected: true` (`needs_review: true`).
+- **`unresolved_refs`**: Unresolved references—including missing SAP-delivered `0*` InfoObjects—are `BLOCKING` and must emit targeted read-only ABAP extractor(s) (e.g., `outputs/abap_extractors/Z_BW_GAP_EXTRACT_IOBJ.abap`) rather than dangling `DIM_*` targets.
+- **`orphan_candidates`**: Flag objects with zero active downstream consumers and no `LOOKS_UP`/export usage; never auto-skip without explicit user sign-off.
+- **`duplicate_candidates`**: Flag consolidation candidates only; never auto-merge.
 
 ### Column-Level `rule_kind` Values
 - `direct_map` — 1:1 rename or pass-through

@@ -115,6 +115,14 @@ def test_system_prompt_contains_migration_guardrails_and_skills_index():
     assert "outputs/local_tables/" in prompt
     assert "outputs/views/" in prompt
     assert "outputs/analytic_models/" in prompt
+    assert "outputs/abap_extractors/" in prompt
+    assert "outputs/00_lineage_map.json" in prompt
+    assert "work/build_lineage.py" in prompt
+    assert "cross-reference integrity check" in prompt
+    gate_idx = prompt.index("Mandatory Completeness Gate")
+    lineage_idx = prompt.index("Mandatory Full End-to-End Lineage Graph")
+    gen_idx = prompt.index("Lineage-Driven CSN Generation")
+    assert gate_idx < lineage_idx < gen_idx
     assert "bw_bdc_migration/bw-bridge-conversion" not in prompt
     assert "BW Bridge is excluded" in prompt
     assert "never executes, transports, or approves a production migration" in prompt
@@ -126,12 +134,25 @@ def test_datasphere_csn_generation_skill_and_intake_handoff():
     csn_skill = reg.read_skill("bdc/datasphere-csn-generation")
     assert "csn-object-schemas.md" in csn_skill
     assert "bw-to-csn-mapping-rules.md" in csn_skill
+    assert "lineage-and-impact-analysis.md" in csn_skill
+    assert "outputs/00_lineage_map.json" in csn_skill
+    assert "outputs/abap_extractors/" in csn_skill
+    assert "work/build_lineage.py" in csn_skill
+    assert "Completeness Gate" in csn_skill
+    assert "Lineage Integrity Check" in csn_skill
+    assert csn_skill.index("Completeness Gate") < csn_skill.index("Full End-to-End Lineage Graph") < csn_skill.index("Lineage-Driven CSN Generation")
     schemas = reg.read_reference("bdc/datasphere-csn-generation", "references/csn-object-schemas.md")
     assert "csnInteropEffective" in schemas
     assert "outputs/remote_tables/" in schemas
     assert "outputs/dimensions/" in schemas
     assert "outputs/analytic_models/" in schemas
     assert "...[truncated]" not in schemas
+    lineage_ref = reg.read_reference("bdc/datasphere-csn-generation", "references/lineage-and-impact-analysis.md")
+    for required_key in ("\"schema_version\": \"1.1\"", "name_registry", "topological_tiers", "unresolved_refs", "cycles", "orphan_candidates", "duplicate_candidates"):
+        assert required_key in lineage_ref
+    from core.graph import SPECIALIST_PROMPTS
+    assert "00_lineage_map.json" in SPECIALIST_PROMPTS["bdc"]
+    assert "completeness gate" in SPECIALIST_PROMPTS["bdc"].lower()
     intake = reg.read_skill("bw_bdc_migration/migration-intake")
     assert "bdc/datasphere-csn-generation" in intake
 
