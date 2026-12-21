@@ -22,14 +22,14 @@ const formatSize = (n: number) =>
 
 function fileIcon(name: string) {
   const lower = name.toLowerCase();
-  if (/\.(zip|tar|gz|7z|rar)$/.test(lower)) return <IconFileArchive className="h-3.5 w-3.5 shrink-0 text-warn" />;
+  if (/\.(zip|tar|gz|7z|rar)$/.test(lower)) return <IconFileArchive className="h-4 w-4 shrink-0 text-[var(--color-warning)]" />;
   if (/\.(json|jsonc|csn|sql|ddl|dml|abap|cds|py|ts|tsx|mts|cts|js|jsx|mjs|cjs|html?|css|scss|less|xml|xsl|xslt|xsd|svg|ya?ml|toml|ini|cfg|conf|sh|bash|zsh|ps1|bat|cmd|go|rs|java|kt|c|h|cpp|hpp|cs|rb|php|swift|graphql|gql)$/.test(lower)) {
-    return <IconFileCode className="h-3.5 w-3.5 shrink-0 text-accent" />;
+    return <IconFileCode className="h-4 w-4 shrink-0 text-primary" />;
   }
   if (/\.(md|txt|csv|pdf|docx?|xlsx?)$/.test(lower)) {
-    return <IconFileText className="h-3.5 w-3.5 shrink-0 text-success" />;
+    return <IconFileText className="h-4 w-4 shrink-0 text-[var(--color-success)]" />;
   }
-  return <IconFile className="h-3.5 w-3.5 shrink-0 text-muted" />;
+  return <IconFile className="h-4 w-4 shrink-0 text-text-muted" />;
 }
 
 function FileRow({
@@ -52,12 +52,12 @@ function FileRow({
 
   return (
     <li
-      className={`group flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm transition-colors ${
+      className={`group flex items-center gap-2 rounded border px-2.5 py-1.5 text-[13px] transition-colors duration-fast ${
         active
-          ? 'border-accent/60 bg-accent/10'
+          ? 'border-primary-border bg-row-selected'
           : canPreview
-            ? 'border-transparent bg-card hover:border-accent/50'
-            : 'border-transparent bg-card hover:border-line'
+            ? 'border-transparent bg-[var(--color-surface)] hover:border-primary-border hover:bg-row-hover'
+            : 'border-transparent bg-[var(--color-surface)] hover:border-[var(--color-border)] hover:bg-row-hover'
       }`}
     >
       {canPreview ? (
@@ -68,13 +68,13 @@ function FileRow({
           className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none"
         >
           {fileIcon(displayName)}
-          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink">
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
             {displayName}
           </span>
-          <span className="shrink-0 font-mono text-[10px] text-muted group-hover:hidden">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-text-muted group-hover:hidden">
             {formatSize(file.size)}
           </span>
-          <span className="hidden shrink-0 items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent group-hover:inline-flex">
+          <span className="status-badge status-info hidden shrink-0 group-hover:inline-flex">
             <IconEye className="h-3 w-3" />
             <span>Preview</span>
           </span>
@@ -82,10 +82,12 @@ function FileRow({
       ) : (
         <>
           {fileIcon(displayName)}
-          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink" title={file.path}>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink" title={file.path}>
             {displayName}
           </span>
-          <span className="shrink-0 font-mono text-[10px] text-muted">{formatSize(file.size)}</span>
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-text-muted">
+            {formatSize(file.size)}
+          </span>
         </>
       )}
       <a
@@ -93,7 +95,7 @@ function FileRow({
         download
         title={`Download ${file.path}`}
         aria-label={`Download ${file.path}`}
-        className="shrink-0 rounded-md p-1 text-muted transition-colors hover:bg-panel hover:text-accent"
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-text-muted transition-colors duration-fast hover:bg-primary-light hover:text-primary"
       >
         <IconDownload className="h-3.5 w-3.5" />
       </a>
@@ -158,26 +160,26 @@ function FolderBranch({
   const total = countTreeFiles(node);
 
   return (
-    <div className="rounded-xl border border-line/80 bg-card/45">
+    <div className="rounded border border-[var(--color-border)] bg-[var(--color-surface)]">
       <button
         type="button"
         onClick={() => setLocalOpen(!open)}
-        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left font-mono text-xs font-medium text-ink transition-colors hover:bg-card"
+        className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left font-mono text-[12px] font-medium text-ink transition-colors duration-fast hover:bg-row-hover"
       >
-        <IconChevronDown className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? '' : '-rotate-90'}`} />
+        <IconChevronDown className={`h-3.5 w-3.5 shrink-0 text-text-muted transition-transform duration-fast ${open ? '' : '-rotate-90'}`} />
         {open ? (
-          <IconFolderOpen className="h-3.5 w-3.5 shrink-0 text-accent" />
+          <IconFolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
         ) : (
-          <IconFolder className="h-3.5 w-3.5 shrink-0 text-muted" />
+          <IconFolder className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         )}
-        <span className="min-w-0 flex-1 truncate">{node.name}/</span>
-        <span className="shrink-0 rounded-full bg-panel px-1.5 py-0.5 text-[10px] font-medium text-muted">
+        <span className="min-w-0 flex-1 truncate" title={node.path}>{node.name}/</span>
+        <span className="shrink-0 rounded bg-neutral-bg px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-text-secondary">
           {total}
         </span>
       </button>
 
       {open && (
-        <div className="space-y-1.5 border-t border-line/60 p-1.5">
+        <div className="space-y-1.5 border-t border-divider bg-[var(--color-surface-muted)] p-1.5">
           {Array.from(node.folders.values())
             .sort((a, b) => a.name.localeCompare(b.name))
             .map((child) => (
@@ -242,9 +244,11 @@ function FileSection({
     <section className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">{title}</h3>
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-text-secondary">
+            {title}
+          </h3>
           {files.length > 0 && (
-            <span className="rounded-full bg-card px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink border border-line/70">
+            <span className="rounded bg-neutral-bg px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-text-secondary">
               {files.length}
             </span>
           )}
@@ -254,7 +258,7 @@ function FileSection({
             <button
               type="button"
               onClick={() => setForceExpand((v) => (v === true ? false : true))}
-              className="text-[11px] font-medium text-muted hover:text-accent"
+              className="text-[12px] font-medium text-primary hover:underline"
             >
               {forceExpand === true ? 'Collapse' : 'Expand'}
             </button>
@@ -263,13 +267,9 @@ function FileSection({
             <a
               href={zipUrl(id, kind)}
               download
-              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
-                primaryZip
-                  ? 'bg-accent text-white shadow-soft hover:bg-accent-hover'
-                  : 'border border-line bg-card text-ink hover:border-accent/40 hover:bg-bg'
-              }`}
+              className={primaryZip ? 'btn-primary btn-compact' : 'btn-secondary btn-compact'}
             >
-              <IconDownload className="h-3 w-3" />
+              <IconDownload className="h-3.5 w-3.5" />
               <span>ZIP</span>
             </a>
           )}
@@ -277,7 +277,7 @@ function FileSection({
       </div>
 
       {files.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-line bg-card/40 px-3 py-4 text-xs leading-relaxed text-muted">
+        <div className="rounded border border-dashed border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-4 text-[12px] leading-relaxed text-text-muted">
           {empty}
         </div>
       ) : !hasFolders ? (
@@ -362,11 +362,11 @@ export default function FilesPanel({
   );
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-4">
+    <div className="flex h-full flex-col bg-[var(--color-surface)]">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4">
         <div className="flex items-center gap-2">
-          <h2 className="font-serif text-base font-semibold text-ink">Workspace Files</h2>
-          <span className="rounded-full bg-card px-2 py-0.5 font-mono text-[10px] font-medium text-muted border border-line/70">
+          <h2 className="text-[15px] font-semibold text-heading">Workspace Files</h2>
+          <span className="status-badge status-neutral tabular-nums">
             {totalCount}
           </span>
         </div>
@@ -377,7 +377,7 @@ export default function FilesPanel({
               onClick={onCollapseDesktop}
               title="Collapse files panel"
               aria-label="Collapse files panel"
-              className="hidden rounded-lg p-1.5 text-muted transition-colors hover:bg-card hover:text-ink lg:inline-flex"
+              className="btn-icon hidden lg:inline-flex"
             >
               <IconPanelRight className="h-4 w-4" />
             </button>
@@ -387,7 +387,7 @@ export default function FilesPanel({
               type="button"
               onClick={onClose}
               aria-label="Close files panel"
-              className="rounded-lg p-1.5 text-muted transition-colors hover:bg-card hover:text-ink lg:hidden"
+              className="btn-icon lg:hidden"
             >
               <IconX className="h-4 w-4" />
             </button>
@@ -396,24 +396,24 @@ export default function FilesPanel({
       </div>
 
       {totalCount > 4 && (
-        <div className="border-b border-line/70 px-4 py-2.5">
+        <div className="border-b border-divider px-4 py-2.5">
           <div className="relative">
-            <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+            <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter files..."
-              className="w-full rounded-lg border border-line bg-card py-1.5 pl-8 pr-7 text-xs text-ink placeholder:text-muted/75 outline-none focus:border-accent"
+              className="form-control h-9 pl-8 pr-7 text-[13px]"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="Clear filter"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-text-muted hover:text-ink"
               >
-                <IconX className="h-3 w-3" />
+                <IconX className="h-3.5 w-3.5" />
               </button>
             )}
           </div>

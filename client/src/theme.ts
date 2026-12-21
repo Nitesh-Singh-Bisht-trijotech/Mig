@@ -11,7 +11,7 @@ function getStoredTheme(): ThemePref {
   } catch {
     /* ignore storage errors */
   }
-  return 'system';
+  return 'light';
 }
 
 function resolveDark(pref: ThemePref): boolean {

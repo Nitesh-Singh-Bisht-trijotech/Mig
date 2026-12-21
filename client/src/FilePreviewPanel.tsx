@@ -276,36 +276,38 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
   const showTabs = !tooLarge && !loading && !error && !isBinary && (isMarkdown || prettyJson !== null);
 
   const panelClass = expanded
-    ? 'fixed inset-0 z-40 flex h-full w-full flex-col bg-bg shadow-lift animate-fade-in'
-    : 'fixed inset-0 z-30 flex h-full w-full flex-col border-l border-line bg-bg shadow-lift animate-slide-in-right lg:static lg:z-auto lg:w-[48%] lg:min-w-[440px] lg:max-w-[760px] lg:shadow-none';
+    ? 'fixed inset-0 z-40 flex h-full w-full flex-col bg-[var(--color-surface)] shadow-dialog animate-fade-in'
+    : 'fixed inset-0 z-30 flex h-full w-full flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] shadow-dialog animate-slide-in-right lg:static lg:z-auto lg:w-[48%] lg:min-w-[440px] lg:max-w-[760px] lg:shadow-none';
 
   return (
     <aside className={panelClass} aria-label={`File preview for ${file.path}`}>
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel/70 px-3 sm:px-4">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <div className="min-w-0">
-            <h2 className="truncate font-serif text-base font-semibold leading-tight text-ink" title={file.path}>
+            <h2 className="truncate text-[15px] font-semibold leading-tight text-heading" title={file.path}>
               {fileName}
             </h2>
             {folderPath && (
-              <div className="truncate font-mono text-[10px] leading-tight text-muted" title={folderPath}>
+              <div className="truncate font-mono text-[11px] leading-tight text-text-muted" title={folderPath}>
                 {folderPath}/
               </div>
             )}
           </div>
-          <span className="shrink-0 rounded-md border border-line bg-card px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-muted">
+          <span className="status-badge status-neutral shrink-0 border border-[var(--color-border)] font-mono text-[11px] uppercase">
             {meta.label}
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           {showTabs && (
-            <div className="flex rounded-lg border border-line bg-card p-0.5 text-[11px] font-medium">
+            <div className="flex border border-[var(--color-border)] bg-[var(--color-surface)] rounded">
               <button
                 type="button"
                 onClick={() => setTab('primary')}
-                className={`rounded-md px-2.5 py-1 transition-colors ${
-                  tab === 'primary' ? 'bg-accent text-white' : 'text-muted hover:text-ink'
+                className={`border-b-2 px-2.5 py-1 text-[12px] font-medium transition-colors duration-fast ${
+                  tab === 'primary'
+                    ? 'border-primary bg-primary-light text-primary'
+                    : 'border-transparent text-text-secondary hover:text-ink'
                 }`}
               >
                 {isMarkdown ? 'Preview' : 'Pretty'}
@@ -313,8 +315,10 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
               <button
                 type="button"
                 onClick={() => setTab('raw')}
-                className={`rounded-md px-2.5 py-1 transition-colors ${
-                  tab === 'raw' ? 'bg-accent text-white' : 'text-muted hover:text-ink'
+                className={`border-b-2 px-2.5 py-1 text-[12px] font-medium transition-colors duration-fast ${
+                  tab === 'raw'
+                    ? 'border-primary bg-primary-light text-primary'
+                    : 'border-transparent text-text-secondary hover:text-ink'
                 }`}
               >
                 Raw
@@ -328,9 +332,9 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
             disabled={content === null || loading || isBinary}
             title="Copy file content"
             aria-label="Copy file content"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-muted transition-colors hover:bg-panel hover:text-ink disabled:opacity-40"
+            className="btn-icon"
           >
-            {copied ? <IconCheck className="h-3.5 w-3.5 text-success" /> : <IconCopy className="h-3.5 w-3.5" />}
+            {copied ? <IconCheck className="h-4 w-4 text-[var(--color-success)]" /> : <IconCopy className="h-4 w-4" />}
           </button>
 
           <a
@@ -338,9 +342,9 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
             download
             title={`Download ${file.path}`}
             aria-label={`Download ${file.path}`}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-muted transition-colors hover:bg-panel hover:text-ink"
+            className="btn-icon"
           >
-            <IconDownload className="h-3.5 w-3.5" />
+            <IconDownload className="h-4 w-4" />
           </a>
 
           <button
@@ -348,9 +352,9 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
             onClick={() => setExpanded((v) => !v)}
             title={expanded ? 'Restore panel size' : 'Expand fullscreen'}
             aria-label={expanded ? 'Restore panel size' : 'Expand fullscreen'}
-            className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-muted transition-colors hover:bg-panel hover:text-ink lg:inline-flex"
+            className="btn-icon hidden lg:inline-flex"
           >
-            {expanded ? <IconMinimize className="h-3.5 w-3.5" /> : <IconMaximize className="h-3.5 w-3.5" />}
+            {expanded ? <IconMinimize className="h-4 w-4" /> : <IconMaximize className="h-4 w-4" />}
           </button>
 
           <button
@@ -358,7 +362,7 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
             onClick={onClose}
             aria-label="Close preview"
             title="Close preview (Esc)"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel hover:text-ink"
+            className="btn-icon"
           >
             <IconX className="h-4 w-4" />
           </button>
@@ -368,40 +372,34 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
       <div className="min-h-0 flex-1 overflow-hidden">
         {tooLarge ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <IconAlertTriangle className="h-6 w-6 text-warn" />
-            <p className="text-sm font-medium text-ink">File is too large to preview inline ({formatSize(file.size)})</p>
-            <p className="max-w-xs text-xs text-muted">Download the file to open it in a local editor.</p>
-            <a
-              href={downloadHref}
-              download
-              className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-soft transition-colors hover:bg-accent-hover"
-            >
-              <IconDownload className="h-3.5 w-3.5" />
+            <IconAlertTriangle className="h-6 w-6 text-[var(--color-warning)]" />
+            <p className="text-[14px] font-medium text-ink tabular-nums">
+              File is too large to preview inline ({formatSize(file.size)})
+            </p>
+            <p className="max-w-xs text-[13px] text-text-muted">Download the file to open it in a local editor.</p>
+            <a href={downloadHref} download className="btn-primary mt-1">
+              <IconDownload className="h-4 w-4" />
               <span>Download {fileName}</span>
             </a>
           </div>
         ) : loading ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-sm text-muted">
-            <span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-ping" />
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-[13px] text-text-muted">
+            <span className="h-2 w-2 rounded-full bg-primary motion-safe:animate-ping" />
             <span>Loading preview...</span>
           </div>
         ) : error ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <IconAlertTriangle className="h-6 w-6 text-danger" />
-            <p className="max-w-sm text-sm text-danger" role="alert">{error}</p>
+            <IconAlertTriangle className="h-6 w-6 text-[var(--color-error)]" />
+            <p className="max-w-sm text-[13px] text-[var(--color-error)]" role="alert">{error}</p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setReloadTick((n) => n + 1)}
-                className="rounded-lg border border-line bg-card px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-panel"
+                className="btn-secondary btn-compact"
               >
                 Retry
               </button>
-              <a
-                href={downloadHref}
-                download
-                className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
-              >
+              <a href={downloadHref} download className="btn-primary btn-compact">
                 <IconDownload className="h-3.5 w-3.5" />
                 <span>Download</span>
               </a>
@@ -409,39 +407,35 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
           </div>
         ) : isBinary ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <IconAlertTriangle className="h-6 w-6 text-warn" />
-            <p className="text-sm font-medium text-ink">Binary file cannot be previewed</p>
-            <a
-              href={downloadHref}
-              download
-              className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-soft transition-colors hover:bg-accent-hover"
-            >
-              <IconDownload className="h-3.5 w-3.5" />
+            <IconAlertTriangle className="h-6 w-6 text-[var(--color-warning)]" />
+            <p className="text-[14px] font-medium text-ink">Binary file cannot be previewed</p>
+            <a href={downloadHref} download className="btn-primary mt-1">
+              <IconDownload className="h-4 w-4" />
               <span>Download {fileName}</span>
             </a>
           </div>
         ) : isMarkdown && tab === 'primary' ? (
-          <div className="h-full overflow-y-auto p-6">
+          <div className="h-full overflow-y-auto bg-[var(--color-surface)] p-6">
             <div className="mx-auto max-w-3xl">
               {content && content.trim() ? (
                 <Markdown text={content} />
               ) : (
-                <p className="text-sm italic text-muted">This markdown file is empty.</p>
+                <p className="text-[13px] italic text-text-muted">This markdown file is empty.</p>
               )}
             </div>
           </div>
         ) : (
-          <div className="flex h-full flex-col overflow-hidden p-4">
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line/80 bg-[#0d1117] text-[#e6edf3] shadow-soft">
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs text-white/70">
-                <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-white/60">
+          <div className="flex h-full flex-col overflow-hidden bg-[var(--color-background)] p-4">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[#0F172A] text-[#E2E8F0] shadow-card">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-3.5 py-2 text-[12px] text-slate-300">
+                <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] tabular-nums text-slate-300">
                   <span className="uppercase tracking-wider">{meta.label}</span>
                   <span>·</span>
                   <span>{lineCount} {lineCount === 1 ? 'line' : 'lines'}</span>
                   <span>·</span>
                   <span>{formatSize(file.size)}</span>
                   {highlightSkipped && (
-                    <span className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/70 sm:inline">
+                    <span className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[11px] text-slate-200 sm:inline">
                       Plain text (large file)
                     </span>
                   )}
@@ -450,8 +444,8 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
                   type="button"
                   onClick={() => setWrap((v) => !v)}
                   aria-pressed={wrap}
-                  className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    wrap ? 'bg-white/20 text-white' : 'text-white/70 hover:bg-white/10 hover:text-white'
+                  className={`shrink-0 rounded px-2 py-0.5 text-[12px] font-medium transition-colors duration-fast ${
+                    wrap ? 'bg-white/20 text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   {wrap ? 'Wrapped' : 'Wrap'}
@@ -461,7 +455,7 @@ export default function FilePreviewPanel({ convId, file, onClose }: Props) {
                 {activeCode.length > 0 ? (
                   <HighlightedCode code={activeCode} lang={meta.lang} wrap={wrap} />
                 ) : (
-                  <p className="p-4 text-sm italic text-white/50">This file is empty.</p>
+                  <p className="p-4 text-[13px] italic text-slate-400">This file is empty.</p>
                 )}
               </div>
             </div>

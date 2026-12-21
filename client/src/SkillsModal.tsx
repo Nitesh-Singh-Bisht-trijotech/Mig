@@ -47,26 +47,26 @@ export default function SkillsModal({ skills, initialDomain, onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px] animate-fade-in"
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="skills-modal-title"
     >
       <div
-        className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-bg shadow-lift animate-slide-up"
+        className="modal-panel flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden animate-slide-up"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="flex items-start justify-between gap-3 border-b border-line bg-panel/60 px-5 py-4">
+        <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface-muted)] px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded bg-primary-light text-primary border border-primary-border">
               <IconBookOpen className="h-5 w-5" />
             </div>
             <div>
-              <h2 id="skills-modal-title" className="font-serif text-xl font-semibold text-ink">
+              <h2 id="skills-modal-title" className="text-[18px] font-semibold leading-tight text-heading">
                 Migration Skills Library
               </h2>
-              <p className="text-xs text-muted">
+              <p className="mt-0.5 text-[13px] tabular-nums text-text-secondary">
                 {skills?.available
                   ? `${skills.total_skills} verified skills · ${skills.total_references} SAP reference documents`
                   : 'Curated SAP BW, BDC, and migration playbooks'}
@@ -77,34 +77,36 @@ export default function SkillsModal({ skills, initialDomain, onClose }: Props) {
             type="button"
             onClick={onClose}
             aria-label="Close skills library"
-            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-card hover:text-ink"
+            className="btn-icon"
           >
             <IconX className="h-4 w-4" />
           </button>
         </header>
 
-        <div className="space-y-3 border-b border-line bg-surface/60 px-5 py-3">
+        <div className="space-y-3 border-b border-divider bg-[var(--color-surface)] px-5 pt-3">
           <div className="relative">
-            <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search skills, SAP topics, or reference files..."
-              className="w-full rounded-xl border border-line bg-card py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted/75 outline-none focus:border-accent"
+              className="form-control pl-9 pr-3"
               autoFocus
             />
           </div>
 
           {domains.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1" role="tablist">
               <button
                 type="button"
+                role="tab"
+                aria-selected={selectedDomain === 'all'}
                 onClick={() => setSelectedDomain('all')}
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                className={`border-b-2 px-3 py-2 text-[13px] font-medium tabular-nums transition-colors duration-fast ${
                   selectedDomain === 'all'
-                    ? 'border-accent bg-accent text-white'
-                    : 'border-line bg-card text-muted hover:border-accent/40 hover:text-ink'
+                    ? 'border-primary text-primary'
+                    : 'border-transparent text-text-secondary hover:text-ink'
                 }`}
               >
                 All ({skills?.total_skills ?? 0})
@@ -113,11 +115,13 @@ export default function SkillsModal({ skills, initialDomain, onClose }: Props) {
                 <button
                   key={d.id}
                   type="button"
+                  role="tab"
+                  aria-selected={selectedDomain === d.id}
                   onClick={() => setSelectedDomain(d.id)}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`border-b-2 px-3 py-2 text-[13px] font-medium tabular-nums transition-colors duration-fast ${
                     selectedDomain === d.id
-                      ? 'border-accent bg-accent text-white'
-                      : 'border-line bg-card text-muted hover:border-accent/40 hover:text-ink'
+                      ? 'border-primary text-primary'
+                      : 'border-transparent text-text-secondary hover:text-ink'
                   }`}
                 >
                   {domainTitle(d.id, d.label)} ({d.skills.length})
@@ -127,50 +131,58 @@ export default function SkillsModal({ skills, initialDomain, onClose }: Props) {
           )}
         </div>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-[var(--color-background)] p-5">
           {!skills?.available ? (
-            <div className="rounded-xl border border-line bg-card p-6 text-center text-sm text-muted">
+            <div className="surface-card p-6 text-center text-[14px] text-text-muted">
               Skills library is currently unavailable or loading.
             </div>
           ) : filteredDomains.length === 0 ? (
-            <div className="rounded-xl border border-line bg-card p-6 text-center text-sm text-muted">
+            <div className="surface-card p-6 text-center text-[14px] text-text-muted">
               No skills match &ldquo;{query}&rdquo;.
             </div>
           ) : (
             filteredDomains.map((d) => (
               <section key={d.id} className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                <div className="flex items-center justify-between border-b border-divider pb-1.5">
+                  <h3 className="text-[13px] font-semibold uppercase tracking-wider text-heading">
                     {domainTitle(d.id, d.label)}
                   </h3>
-                  <span className="font-mono text-[11px] text-muted">{d.skills.length} skills</span>
+                  <span className="font-mono text-[12px] tabular-nums text-text-muted">
+                    {d.skills.length} skills
+                  </span>
                 </div>
-                <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2">
                   {d.skills.map((s) => (
-                    <div
-                      key={s.path}
-                      className="flex flex-col rounded-xl border border-line bg-card p-3.5 shadow-soft"
-                    >
+                    <div key={s.path} className="surface-card flex flex-col p-3.5">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="font-mono text-xs font-semibold text-ink">{s.name}</div>
+                        <div className="font-mono text-[13px] font-semibold text-heading" title={s.name}>
+                          {s.name}
+                        </div>
                         {s.references.length > 0 && (
-                          <span className="shrink-0 rounded-full bg-panel px-2 py-0.5 text-[10px] font-medium text-muted">
+                          <span className="status-badge status-neutral shrink-0 tabular-nums">
                             {s.references.length} refs
                           </span>
                         )}
                       </div>
-                      <p className="mt-1.5 flex-1 text-xs leading-relaxed text-muted">{s.description}</p>
+                      <p className="mt-1.5 flex-1 text-[13px] leading-relaxed text-text-secondary">
+                        {s.description}
+                      </p>
                       {s.references.length > 0 && (
-                        <details className="group mt-2.5 border-t border-line/70 pt-2">
-                          <summary className="flex cursor-pointer list-none items-center gap-1 text-[11px] font-medium text-accent select-none">
-                            <IconChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                        <details className="group mt-2.5 border-t border-divider pt-2">
+                          <summary className="flex cursor-pointer list-none items-center gap-1 text-[12px] font-medium text-primary select-none">
+                            <IconChevronDown className="h-3.5 w-3.5 transition-transform duration-fast group-open:rotate-180" />
                             <span>View references</span>
                           </summary>
                           <ul className="mt-1.5 space-y-1">
                             {s.references.map((r) => (
-                              <li key={r} className="flex items-center gap-1.5 truncate font-mono text-[11px] text-muted">
-                                <IconFileText className="h-3 w-3 shrink-0 text-muted/70" />
-                                <span className="truncate" title={r}>{r}</span>
+                              <li
+                                key={r}
+                                className="flex items-center gap-1.5 truncate font-mono text-[12px] text-text-muted"
+                              >
+                                <IconFileText className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+                                <span className="truncate" title={r}>
+                                  {r}
+                                </span>
                               </li>
                             ))}
                           </ul>

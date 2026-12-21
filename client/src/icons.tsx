@@ -17,16 +17,16 @@ const base = (p: IconProps): SVGProps<SVGSVGElement> => ({
 export function LogoMark({ className = 'h-7 w-7' }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="rgb(var(--accent))" />
+      <rect width="32" height="32" rx="6" fill="var(--color-nav-deep)" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
       <path
         d="M8.5 10.2h5.6a2.8 2.8 0 0 1 0 5.6H8.5v-5.6Zm0 5.6h6.4a3 3 0 0 1 0 6H8.5v-6Z"
-        stroke="#fff"
+        stroke="#FFFFFF"
         strokeWidth="2"
         strokeLinejoin="round"
       />
       <path
         d="M19.2 16h4.8m0 0-2.3-2.3M24 16l-2.3 2.3"
-        stroke="#fff"
+        stroke="#55C4FF"
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"

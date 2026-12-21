@@ -38,21 +38,21 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
         const tone = t.tone ?? 'info';
         const iconCls =
           tone === 'error'
-            ? 'text-danger'
+            ? 'text-[var(--color-error)]'
             : tone === 'success'
-              ? 'text-success'
-              : 'text-accent';
+              ? 'text-[var(--color-success)]'
+              : 'text-[var(--color-info)]';
         const borderCls =
           tone === 'error'
-            ? 'border-danger/35'
+            ? 'border-[var(--color-error)]/40 bg-status-error-bg'
             : tone === 'success'
-              ? 'border-success/35'
-              : 'border-line';
+              ? 'border-[var(--color-success)]/40 bg-status-success-bg'
+              : 'border-primary-border bg-[var(--color-surface)]';
         return (
           <div
             key={t.id}
             role={tone === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border ${borderCls} bg-elevated px-3.5 py-2.5 text-sm text-ink shadow-lift animate-slide-up`}
+            className={`pointer-events-auto flex items-start gap-2.5 rounded-lg border ${borderCls} px-3.5 py-2.5 text-[13px] font-medium text-ink shadow-dialog animate-slide-up`}
           >
             <span className={`mt-0.5 shrink-0 ${iconCls}`}>
               {tone === 'error' ? (
@@ -68,7 +68,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
               type="button"
               onClick={() => onDismiss(t.id)}
               aria-label="Dismiss notification"
-              className="rounded p-0.5 text-muted transition-colors hover:bg-panel hover:text-ink"
+              className="rounded p-0.5 text-text-muted transition-colors duration-fast hover:bg-neutral-bg hover:text-ink"
             >
               <IconX className="h-3.5 w-3.5" />
             </button>

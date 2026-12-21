@@ -518,27 +518,27 @@ export default function Chat({
     >
       {/* Drag & Drop Upload Overlay */}
       {isDragging && (
-        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-bg/80 p-6 backdrop-blur-sm animate-fade-in">
-          <div className="flex max-w-md flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-accent bg-card/95 px-10 py-8 text-center shadow-lift">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-[var(--color-background)]/85 p-6 animate-fade-in">
+          <div className="modal-panel flex max-w-md flex-col items-center gap-3 border-2 border-dashed border-primary px-10 py-8 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary-light text-primary">
               <IconUploadCloud className="h-6 w-6" />
             </div>
-            <div className="font-serif text-xl font-semibold text-ink">Drop files to attach</div>
-            <p className="text-xs text-muted">
+            <div className="text-[18px] font-semibold text-heading">Drop files to attach</div>
+            <p className="text-[13px] text-text-secondary">
               BW metadata ZIP exports, CSV/Excel inventories, documents, or screenshots.
             </p>
           </div>
         </div>
       )}
 
-      <section className="relative flex min-w-0 flex-1 flex-col">
+      <section className="relative flex min-w-0 flex-1 flex-col bg-[var(--color-background)]">
         {/* Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-bg/90 px-3 backdrop-blur sm:px-4">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={onMenu}
-              className="rounded-lg p-2 text-muted transition-colors hover:bg-panel hover:text-ink md:hidden"
+              className="btn-icon md:hidden"
               aria-label="Open conversations"
             >
               <IconMenu className="h-4 w-4" />
@@ -550,38 +550,40 @@ export default function Chat({
                 onClick={onToggleDesktopSidebar}
                 title="Show sidebar"
                 aria-label="Show sidebar"
-                className="hidden rounded-lg p-2 text-muted transition-colors hover:bg-panel hover:text-ink md:inline-flex"
+                className="btn-icon hidden md:inline-flex"
               >
                 <IconPanelLeft className="h-4 w-4" />
               </button>
             )}
 
-            <div className="flex min-w-0 items-center gap-2">
-              <h1 className="truncate font-serif text-[1.1rem] font-semibold text-ink">{conv.title}</h1>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <h1 className="truncate text-[17px] font-semibold leading-tight text-heading">
+                {conv.title}
+              </h1>
               {projectName && (
-                <span className="hidden shrink-0 items-center gap-1 rounded-full border border-line bg-panel/80 px-2 py-0.5 text-[11px] font-medium text-muted sm:inline-flex">
-                  <IconFolder className="h-3 w-3" />
-                  <span className="max-w-[140px] truncate">{projectName}</span>
+                <span className="status-badge status-neutral hidden shrink-0 border border-[var(--color-border)] sm:inline-flex">
+                  <IconFolder className="h-3.5 w-3.5 text-text-muted" />
+                  <span className="max-w-[160px] truncate">{projectName}</span>
                 </span>
               )}
               {running && (
-                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
-                  <span className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse" />
+                <span className="status-badge status-info shrink-0 border border-primary-border">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
                   Working
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             {onOpenSkills && (
               <button
                 type="button"
                 onClick={() => onOpenSkills('all')}
                 title="Browse migration skills"
-                className="hidden items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:border-accent/40 hover:text-ink sm:inline-flex"
+                className="btn-secondary btn-compact hidden sm:inline-flex"
               >
-                <IconBookOpen className="h-3.5 w-3.5 text-accent" />
+                <IconBookOpen className="h-3.5 w-3.5 text-primary" />
                 <span>Skills</span>
               </button>
             )}
@@ -597,11 +599,11 @@ export default function Chat({
                   setShowFiles((v) => !v);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-panel lg:hidden"
+              className="btn-secondary btn-compact lg:hidden"
               aria-expanded={showFiles}
             >
-              <IconPanelRight className="h-3.5 w-3.5 text-muted" />
-              <span>Files{fileCount ? ` (${fileCount})` : ''}</span>
+              <IconPanelRight className="h-3.5 w-3.5 text-text-secondary" />
+              <span className="tabular-nums">Files{fileCount ? ` (${fileCount})` : ''}</span>
             </button>
 
             {/* Desktop Files Panel Toggle */}
@@ -618,14 +620,14 @@ export default function Chat({
                 }}
                 title={previewFile ? 'Back to files panel' : desktopFilesOpen ? 'Hide files panel' : 'Show files panel'}
                 aria-label={previewFile ? 'Back to files panel' : desktopFilesOpen ? 'Hide files panel' : 'Show files panel'}
-                className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors lg:inline-flex ${
+                className={`btn-compact hidden items-center gap-1.5 rounded border text-[12px] font-medium transition-colors duration-fast lg:inline-flex ${
                   desktopFilesOpen && !previewFile
-                    ? 'border-line bg-panel/70 text-ink'
-                    : 'border-line bg-card text-muted hover:border-accent/40 hover:text-ink'
+                    ? 'border-primary-border bg-primary-light text-primary'
+                    : 'border-input-border bg-[var(--color-surface)] text-text-secondary hover:bg-[var(--color-surface-muted)] hover:text-ink'
                 }`}
               >
                 <IconPanelRight className="h-3.5 w-3.5" />
-                <span>Files{fileCount ? ` (${fileCount})` : ''}</span>
+                <span className="tabular-nums">Files{fileCount ? ` (${fileCount})` : ''}</span>
               </button>
             )}
           </div>
@@ -633,76 +635,83 @@ export default function Chat({
 
         {/* Scrollable Transcript */}
         <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:px-6">
+          <div className="mx-auto max-w-4xl space-y-4 px-4 py-5 sm:px-6">
             {items.length === 0 && !running && (
-              <div className="py-6 sm:py-10 animate-fade-in">
-                <div className="text-center">
-                  <div className="mx-auto mb-4 flex w-fit items-center justify-center rounded-2xl border border-line bg-card p-2.5 shadow-soft">
-                    <LogoMark className="h-9 w-9" />
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-accent">
-                    SAP BW → SAP Business Data Cloud
-                  </span>
-                  <h2 className="mt-3 font-serif text-3xl font-medium tracking-tight text-ink sm:text-[2.15rem]">
-                    Migration Architect
-                  </h2>
-                  <p className="mx-auto mt-2.5 max-w-xl text-sm leading-relaxed text-muted">
-                    Describe your SAP BW landscape or drop object inventories and Readiness Check exports. Every recommendation is grounded in verified SAP skills—never executes production changes.
-                  </p>
-                </div>
-
-                {skillsSummary?.available && (
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
-                    {skillsSummary.domains.map((d) => (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => onOpenSkills?.(d.id)}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-muted shadow-soft transition-colors hover:border-accent/50 hover:text-ink"
-                      >
-                        <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-                        <span className="font-medium text-ink">
-                          {d.id === 'bw_bdc_migration' ? 'Migration' : d.id.toUpperCase()} Specialist
+              <div className="py-4 sm:py-8 animate-fade-in">
+                <div className="surface-card p-6 sm:p-8">
+                  <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                    <LogoMark className="h-10 w-10 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-[20px] font-semibold leading-snug text-heading">
+                          Migration Architect
+                        </h2>
+                        <span className="status-badge status-info border border-primary-border">
+                          SAP BW → SAP Business Data Cloud
                         </span>
-                        <span className="text-muted">· {d.skills.length} skills</span>
-                      </button>
-                    ))}
+                      </div>
+                      <p className="mt-1 max-w-2xl text-[14px] leading-relaxed text-text-secondary">
+                        Describe your SAP BW landscape or attach object inventories and Readiness Check exports. Every recommendation is grounded in verified SAP skills—never executes production changes.
+                      </p>
+                    </div>
                   </div>
-                )}
 
-                <div className="mt-7 grid gap-3 sm:grid-cols-2">
-                  {MIGRATION_STARTERS.map((s) => {
-                    const Icon = s.icon;
-                    const needsZip = s.id === 'csn' && files.uploads.length === 0;
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => {
-                          if (needsZip) {
-                            onToast?.('Select your BW metadata .zip export first, then run the CSN starter.', 'info');
-                            picker.current?.click();
-                            return;
-                          }
-                          void send(s.prompt);
-                        }}
-                        className="group flex flex-col rounded-2xl border border-line bg-card p-4 text-left shadow-soft transition-all hover:-translate-y-0.5 hover:border-accent/55 hover:shadow-lift"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent/10 text-accent transition-colors group-hover:bg-accent group-hover:text-white">
-                            <Icon className="h-4 w-4" />
+                  {skillsSummary?.available && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-divider pt-4 text-[12px]">
+                      <span className="font-medium text-text-muted">Specialists:</span>
+                      {skillsSummary.domains.map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => onOpenSkills?.(d.id)}
+                          className="inline-flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-2.5 py-1 text-text-secondary transition-colors duration-fast hover:border-primary-border hover:bg-primary-light hover:text-primary"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                          <span className="font-medium text-ink">
+                            {d.id === 'bw_bdc_migration' ? 'Migration' : d.id.toUpperCase()} Specialist
+                          </span>
+                          <span className="tabular-nums text-text-muted">({d.skills.length})</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                    {MIGRATION_STARTERS.map((s) => {
+                      const Icon = s.icon;
+                      const needsZip = s.id === 'csn' && files.uploads.length === 0;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            if (needsZip) {
+                              onToast?.('Select your BW metadata .zip export first, then run the CSN starter.', 'info');
+                              picker.current?.click();
+                              return;
+                            }
+                            void send(s.prompt);
+                          }}
+                          className="group flex flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-left transition-colors duration-fast hover:border-primary-border hover:bg-row-hover"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex h-8 w-8 items-center justify-center rounded bg-primary-light text-primary transition-colors duration-fast group-hover:bg-primary group-hover:text-white">
+                              <Icon className="h-4 w-4" />
+                            </div>
+                            <span className="font-mono text-[12px] font-medium tabular-nums text-text-muted">
+                              {s.badge}
+                            </span>
                           </div>
-                          <span className="font-mono text-[11px] font-medium text-muted/70">{s.badge}</span>
-                        </div>
-                        <div className="mt-3 text-sm font-semibold text-ink">{s.title}</div>
-                        <div className="mt-1 text-xs leading-relaxed text-muted">
-                          {needsZip
-                            ? 'Attach your BW metadata .zip export first (click to browse).'
-                            : s.desc}
-                        </div>
-                      </button>
-                    );
-                  })}
+                          <div className="mt-3 text-[14px] font-semibold text-heading">{s.title}</div>
+                          <div className="mt-1 text-[13px] leading-snug text-text-secondary">
+                            {needsZip
+                              ? 'Attach your BW metadata .zip export first (click to browse).'
+                              : s.desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}
@@ -732,9 +741,9 @@ export default function Chat({
             })}
 
             {running && status && !hasActiveProcess && (
-              <div className="flex items-center gap-2.5 text-sm text-muted sm:ml-9" role="status">
-                <span className="flex h-5 w-5 items-center justify-center">
-                  <span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-ping" />
+              <div className="flex items-center gap-2 text-[13px] text-text-secondary sm:ml-9" role="status">
+                <span className="flex h-4 w-4 items-center justify-center">
+                  <span className="h-2 w-2 rounded-full bg-primary motion-safe:animate-ping" />
                 </span>
                 <span className="font-medium">{status}</span>
               </div>
@@ -748,163 +757,166 @@ export default function Chat({
             type="button"
             onClick={scrollToBottom}
             aria-label="Scroll to latest message"
-            className="absolute bottom-32 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-elevated px-3 py-1.5 text-xs font-medium text-ink shadow-lift transition-all hover:border-accent/50 animate-slide-up"
+            className="btn-secondary btn-compact absolute bottom-32 left-1/2 z-10 -translate-x-1/2 shadow-card animate-slide-up"
           >
-            <IconArrowDown className="h-3.5 w-3.5 text-accent" />
+            <IconArrowDown className="h-3.5 w-3.5 text-primary" />
             <span>Latest</span>
           </button>
         )}
 
         {/* Composer */}
-        <div className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 pt-1 sm:px-6 sm:pb-4">
-          {images.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-2">
-              {images.map((src, idx) => (
-                <div key={idx} className="group relative">
-                  <img
-                    src={src}
-                    alt="Pasted preview"
-                    className="h-16 w-16 rounded-xl border border-line bg-card object-cover shadow-soft"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setImages((p) => p.filter((_, i) => i !== idx))}
-                    aria-label="Remove image"
-                    className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-danger text-white shadow-soft transition-transform hover:scale-110"
-                  >
-                    <IconX className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="rounded-2xl border border-line bg-card p-2 shadow-composer transition-colors focus-within:border-accent/70 focus-within:ring-2 focus-within:ring-accent/15">
-            {files.uploads.length > 0 && (
-              <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1.5 pt-0.5">
-                <span className="inline-flex items-center gap-1 rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
-                  <IconPaperclip className="h-3 w-3" />
-                  {files.uploads.length} uploaded {files.uploads.length === 1 ? 'file' : 'files'} in workspace
-                </span>
+        <div className="shrink-0 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-3 sm:px-6">
+          <div className="mx-auto w-full max-w-4xl">
+            {images.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {images.map((src, idx) => (
+                  <div key={idx} className="group relative">
+                    <img
+                      src={src}
+                      alt="Pasted preview"
+                      className="h-16 w-16 rounded border border-[var(--color-border)] bg-[var(--color-surface)] object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setImages((p) => p.filter((_, i) => i !== idx))}
+                      aria-label="Remove image"
+                      title="Remove image"
+                      className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded bg-[var(--color-error)] text-white hover:opacity-90"
+                    >
+                      <IconX className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
 
-            <div className="flex items-end gap-1.5">
-              <input
-                ref={picker}
-                type="file"
-                multiple
-                hidden
-                onChange={(e) => {
-                  if (e.target.files) handlePickedFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => picker.current?.click()}
-                title="Attach file or image"
-                aria-label="Attach a file or image"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-panel hover:text-ink"
-              >
-                <IconPaperclip className="h-4 w-4" />
-              </button>
-
-              <textarea
-                ref={box}
-                rows={1}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={onKey}
-                onPaste={onPaste}
-                placeholder="Describe your BW release, SPS, DB, and target—or attach an inventory export"
-                aria-label="Your migration question"
-                className="max-h-52 min-h-[2.4rem] flex-1 resize-none bg-transparent px-1 py-2 text-[0.94rem] leading-snug text-ink placeholder:text-muted/75 outline-none"
-              />
-
-              {running ? (
-                <button
-                  type="button"
-                  onClick={() => void api.stop(conv.id)}
-                  title="Stop generation"
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-danger/40 bg-danger/10 px-3 text-xs font-semibold text-danger transition-colors hover:bg-danger hover:text-white"
-                >
-                  <IconSquare className="h-3 w-3" />
-                  <span>Stop</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void send()}
-                  disabled={!input.trim() && images.length === 0}
-                  title="Send message (Enter)"
-                  aria-label="Send message"
-                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-white shadow-soft transition-all hover:bg-accent-hover disabled:opacity-40 disabled:shadow-none"
-                >
-                  <IconSend className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Send</span>
-                </button>
+            <div className="rounded-lg border border-input-border bg-[var(--color-surface)] p-2 transition-colors duration-fast focus-within:border-primary focus-within:ring-2 focus-within:ring-[#0070D2]/15">
+              {files.uploads.length > 0 && (
+                <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+                  <span className="status-badge status-info border border-primary-border tabular-nums">
+                    <IconPaperclip className="h-3 w-3" />
+                    {files.uploads.length} uploaded {files.uploads.length === 1 ? 'file' : 'files'} in workspace
+                  </span>
+                </div>
               )}
-            </div>
-          </div>
 
-          {/* Controls Bar below Composer */}
-          {cfg && onChangeSettings && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(cfg.models?.length ?? 0) > 0 && (
-                  <select
-                    aria-label="Model"
-                    value={settings.model || cfg.default_model || ''}
-                    onChange={(e) => onChangeSettings({ ...settings, model: e.target.value })}
-                    className="rounded-lg border border-line bg-card px-2 py-1 font-mono text-[11px] font-medium text-ink outline-none transition-colors focus:border-accent"
+              <div className="flex items-end gap-2">
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    if (e.target.files) handlePickedFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => picker.current?.click()}
+                  title="Attach file or image"
+                  aria-label="Attach a file or image"
+                  className="btn-icon h-9 w-9"
+                >
+                  <IconPaperclip className="h-4 w-4" />
+                </button>
+
+                <textarea
+                  ref={box}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={onKey}
+                  onPaste={onPaste}
+                  placeholder="Describe your BW release, SPS, DB, and target—or attach an inventory export"
+                  aria-label="Your migration question"
+                  className="max-h-52 min-h-[36px] flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-snug text-ink placeholder:text-placeholder outline-none"
+                />
+
+                {running ? (
+                  <button
+                    type="button"
+                    onClick={() => void api.stop(conv.id)}
+                    title="Stop generation"
+                    className="btn-destructive"
                   >
-                    {(cfg.models ?? []).map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
+                    <IconSquare className="h-3 w-3" />
+                    <span>Stop</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void send()}
+                    disabled={!input.trim() && images.length === 0}
+                    title="Send message (Enter)"
+                    aria-label="Send message"
+                    className="btn-primary"
+                  >
+                    <IconSend className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Send</span>
+                  </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => onChangeSettings({ ...settings, thinking: !settings.thinking })}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                    settings.thinking
-                      ? 'border-accent/40 bg-accent/10 text-accent'
-                      : 'border-line bg-card text-muted hover:text-ink'
-                  }`}
-                >
-                  <IconCpu className="h-3 w-3" />
-                  <span>Thinking {settings.thinking ? 'On' : 'Off'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onChangeSettings({ ...settings, approve: !settings.approve })}
-                  title="Automatically run sandbox commands without asking for confirmation"
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                    !settings.approve
-                      ? 'border-accent/40 bg-accent/10 text-accent'
-                      : 'border-line bg-card text-muted hover:text-ink'
-                  }`}
-                >
-                  <IconShield className="h-3 w-3" />
-                  <span>Auto-approve {!settings.approve ? 'On' : 'Off'}</span>
-                </button>
               </div>
-
-              <span className="hidden text-[11px] text-muted/75 sm:inline">
-                Enter to send · Shift+Enter for new line
-              </span>
             </div>
-          )}
+
+            {/* Controls Bar below Composer */}
+            {cfg && onChangeSettings && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-text-muted">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(cfg.models?.length ?? 0) > 0 && (
+                    <select
+                      aria-label="Model"
+                      value={settings.model || cfg.default_model || ''}
+                      onChange={(e) => onChangeSettings({ ...settings, model: e.target.value })}
+                      className="h-8 rounded border border-input-border bg-[var(--color-surface)] px-2 font-mono text-[12px] font-medium text-ink outline-none transition-colors duration-fast focus:border-primary"
+                    >
+                      {(cfg.models ?? []).map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => onChangeSettings({ ...settings, thinking: !settings.thinking })}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors duration-fast ${
+                      settings.thinking
+                        ? 'border-primary-border bg-primary-light text-primary'
+                        : 'border-input-border bg-[var(--color-surface)] text-text-secondary hover:bg-[var(--color-surface-muted)] hover:text-ink'
+                    }`}
+                  >
+                    <IconCpu className="h-3.5 w-3.5" />
+                    <span>Thinking {settings.thinking ? 'On' : 'Off'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onChangeSettings({ ...settings, approve: !settings.approve })}
+                    title="Automatically run sandbox commands without asking for confirmation"
+                    className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors duration-fast ${
+                      !settings.approve
+                        ? 'border-primary-border bg-primary-light text-primary'
+                        : 'border-input-border bg-[var(--color-surface)] text-text-secondary hover:bg-[var(--color-surface-muted)] hover:text-ink'
+                    }`}
+                  >
+                    <IconShield className="h-3.5 w-3.5" />
+                    <span>Auto-approve {!settings.approve ? 'On' : 'Off'}</span>
+                  </button>
+                </div>
+
+                <span className="hidden text-[12px] text-text-muted sm:inline">
+                  Enter to send · Shift+Enter for new line
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
       {/* Mobile backdrop for Files panel */}
       {showFiles && !activeArt && !previewFile && (
         <div
-          className="fixed inset-0 z-20 bg-black/45 backdrop-blur-[1px] animate-fade-in lg:hidden"
+          className="modal-backdrop fixed inset-0 z-20 animate-fade-in lg:hidden"
           onClick={() => setShowFiles(false)}
           aria-hidden
         />
@@ -928,8 +940,8 @@ export default function Chat({
       ) : (
         <aside
           className={`${
-            showFiles ? 'fixed inset-y-0 right-0 z-30 w-80 max-w-[90vw] shadow-lift animate-slide-in-right' : 'hidden'
-          } border-l border-line bg-panel transition-all duration-200 ${
+            showFiles ? 'fixed inset-y-0 right-0 z-30 w-80 max-w-[90vw] shadow-dialog animate-slide-in-right' : 'hidden'
+          } border-l border-[var(--color-border)] bg-[var(--color-surface)] transition-all duration-normal ${
             desktopFilesOpen
               ? 'lg:static lg:block lg:w-80 lg:shrink-0 lg:shadow-none'
               : 'lg:hidden'

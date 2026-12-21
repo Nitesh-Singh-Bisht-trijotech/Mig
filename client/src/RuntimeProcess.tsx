@@ -23,20 +23,20 @@ function summary(args: Record<string, unknown>) {
 function toolDisplayMeta(name: string, args: Record<string, unknown>): { label: string; badgeClass: string } {
   if (name === 'delegate_task') {
     const spec = String(args.specialist ?? '').toLowerCase();
-    if (spec === 'bw') return { label: 'BW Specialist', badgeClass: 'bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/25' };
-    if (spec === 'bdc') return { label: 'BDC Specialist', badgeClass: 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/25' };
+    if (spec === 'bw') return { label: 'BW Specialist', badgeClass: 'status-info border border-primary-border' };
+    if (spec === 'bdc') return { label: 'BDC Specialist', badgeClass: 'bg-primary-light text-heading border border-primary-border' };
     if (spec === 'migration' || spec === 'bw_bdc_migration') {
-      return { label: 'Migration Specialist', badgeClass: 'bg-teal-500/12 text-teal-700 dark:text-teal-300 border-teal-500/25' };
+      return { label: 'Migration Specialist', badgeClass: 'status-success border border-[var(--color-success)]/25' };
     }
-    return { label: 'Sub-agent', badgeClass: 'bg-purple-500/12 text-purple-700 dark:text-purple-300 border-purple-500/25' };
+    return { label: 'Sub-agent', badgeClass: 'status-neutral border border-[var(--color-border)]' };
   }
   if (name === 'list_skills' || name === 'read_skill' || name === 'read_reference' || name === 'search_skills') {
-    return { label: name, badgeClass: 'bg-violet-500/12 text-violet-700 dark:text-violet-300 border-violet-500/25' };
+    return { label: name, badgeClass: 'bg-primary-light text-heading border border-primary-border' };
   }
-  if (name === 'bash') return { label: name, badgeClass: 'bg-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/25' };
-  if (name === 'write_file' || name === 'edit_file') return { label: name, badgeClass: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25' };
-  if (name === 'read_file' || name === 'grep' || name === 'list_dir') return { label: name, badgeClass: 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25' };
-  return { label: name, badgeClass: 'bg-panel text-ink border-line' };
+  if (name === 'bash') return { label: name, badgeClass: 'status-info border border-primary-border' };
+  if (name === 'write_file' || name === 'edit_file') return { label: name, badgeClass: 'status-success border border-[var(--color-success)]/25' };
+  if (name === 'read_file' || name === 'grep' || name === 'list_dir') return { label: name, badgeClass: 'status-warning border border-[var(--color-warning)]/25' };
+  return { label: name, badgeClass: 'status-neutral border border-[var(--color-border)]' };
 }
 
 function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
@@ -57,13 +57,13 @@ function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) 
     <button
       type="button"
       onClick={handleCopy}
-      className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-card px-2 py-0.5 text-[11px] text-muted transition-colors hover:text-ink"
+      className="inline-flex items-center gap-1 rounded border border-input-border bg-[var(--color-surface)] px-2 py-0.5 text-[12px] font-medium text-text-secondary transition-colors duration-fast hover:bg-row-hover hover:text-ink"
       title="Copy to clipboard"
     >
       {copied ? (
         <>
-          <IconCheck className="h-3 w-3 text-success" />
-          <span className="font-medium text-success">Copied</span>
+          <IconCheck className="h-3 w-3 text-[var(--color-success)]" />
+          <span className="text-[var(--color-success)]">Copied</span>
         </>
       ) : (
         <>
@@ -96,55 +96,65 @@ function ProcessToolCard({
   const { label: badgeLabel, badgeClass: badgeColor } = toolDisplayMeta(item.name, item.args);
 
   return (
-    <div className={`rounded-xl border bg-card text-sm transition-colors ${isError ? 'border-danger/35' : 'border-line hover:border-line/90'}`}>
-      <div
-        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 select-none"
+    <div
+      className={`overflow-hidden rounded border bg-[var(--color-surface)] text-[13px] transition-colors duration-fast ${
+        isError ? 'border-[var(--color-error)]/40' : 'border-[var(--color-border)]'
+      }`}
+    >
+      <button
+        type="button"
         onClick={() => setUserOpen(!isOpen)}
+        aria-expanded={isOpen}
+        className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors duration-fast hover:bg-row-hover"
       >
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-panel font-mono text-[10px] font-semibold text-muted">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-neutral-bg font-mono text-[11px] font-semibold tabular-nums text-text-secondary">
           {stepNumber}
         </span>
-        <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium ${badgeColor}`}>
+        <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-medium ${badgeColor}`}>
           {badgeLabel}
         </span>
         <span
-          className="min-w-0 flex-1 truncate font-mono text-xs text-muted"
+          className="min-w-0 flex-1 truncate font-mono text-[12px] text-text-muted"
           title={String(item.args.command ?? item.args.path ?? item.args.task ?? item.args.skill ?? '')}
         >
           {summary(item.args)}
         </span>
 
         {pending ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-ping" />
+          <span className="status-badge status-info shrink-0">
+            <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-ping" />
             running
           </span>
         ) : item.result === undefined ? (
-          <span className="shrink-0 text-[11px] text-muted">no result</span>
+          <span className="shrink-0 text-[12px] text-text-muted">no result</span>
         ) : isError ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger/10 px-2 py-0.5 text-[11px] font-medium text-danger">
+          <span className="status-badge status-error shrink-0">
             <IconAlertTriangle className="h-3 w-3" />
             error
           </span>
         ) : (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-success">
-            <IconCheck className="h-3.5 w-3.5" />
+          <span className="status-badge status-success shrink-0">
+            <IconCheck className="h-3 w-3" />
             done
           </span>
         )}
 
-        <IconChevronDown className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`} />
-      </div>
+        <IconChevronDown
+          className={`h-4 w-4 shrink-0 text-text-muted transition-transform duration-fast ${
+            isOpen ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
 
       {isOpen && (
-        <div className="space-y-3 border-t border-line/70 bg-panel/30 p-3">
+        <div className="space-y-3 border-t border-divider bg-[var(--color-surface-muted)] p-3">
           {Object.entries(item.args).map(([k, v]) => (
             <div key={k}>
-              <div className="mb-1 flex items-center justify-between text-xs text-muted">
+              <div className="mb-1 flex items-center justify-between text-[12px] text-text-secondary">
                 <span className="font-mono text-[11px] font-medium">{k}</span>
                 <CopyButton text={String(v)} label="Copy" />
               </div>
-              <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line/60 bg-panel p-2.5 font-mono text-xs text-ink">
+              <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 font-mono text-[12px] text-ink">
                 {String(v)}
               </pre>
             </div>
@@ -152,11 +162,11 @@ function ProcessToolCard({
 
           {item.result !== undefined && (
             <div>
-              <div className="mb-1 flex items-center justify-between text-xs text-muted">
-                <span className="text-[11px] font-semibold">Output Result</span>
+              <div className="mb-1 flex items-center justify-between text-[12px] text-text-secondary">
+                <span className="text-[12px] font-semibold">Output Result</span>
                 <CopyButton text={item.result} label="Copy output" />
               </div>
-              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line/60 bg-panel p-2.5 font-mono text-xs text-ink/90">
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 font-mono text-[12px] text-ink">
                 {item.result}
               </pre>
             </div>
@@ -207,70 +217,72 @@ export const RuntimeProcess = memo(function RuntimeProcess({
   let stepSeq = 0;
 
   return (
-    <div className="my-2 overflow-hidden rounded-2xl border border-line bg-card shadow-soft transition-colors sm:ml-9">
+    <div className="surface-card overflow-hidden">
       {/* Header Bar */}
       <button
         type="button"
         onClick={() => setUserExpanded(!expanded)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-panel/45"
+        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors duration-fast hover:bg-row-hover"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-accent">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--color-border)] bg-[var(--color-surface-muted)] text-primary">
             {isActive ? (
               <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3.5" />
-                <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.37 0 0 5.37 0 12h4Z" />
+                <path className="opacity-85" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.37 0 0 5.37 0 12h4Z" />
               </svg>
             ) : (
-              <IconTerminal className="h-3.5 w-3.5" />
+              <IconTerminal className="h-4 w-4" />
             )}
           </div>
 
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13px] font-semibold text-ink">Execution steps</span>
-              <span className="rounded-md bg-panel px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted">
+              <span className="text-[14px] font-semibold text-heading">Execution steps</span>
+              <span className="status-badge status-neutral tabular-nums">
                 {visibleItems.length}
               </span>
 
               {isActive ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
-                  <span className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse" />
+                <span className="status-badge status-info">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
                   Running
                 </span>
               ) : errorCount > 0 ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2 py-0.5 text-[11px] font-medium text-warn">
-                  <IconAlertTriangle className="h-3 w-3" />
+                <span className="status-badge status-warning tabular-nums">
+                  <IconAlertTriangle className="h-3.5 w-3.5" />
                   {errorCount} warning{errorCount > 1 ? 's' : ''}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
-                  <IconCheck className="h-3 w-3" />
+                <span className="status-badge status-success">
+                  <IconCheck className="h-3.5 w-3.5" />
                   Completed
                 </span>
               )}
             </div>
 
             {!expanded && (
-              <p className="mt-0.5 truncate font-mono text-[11px] text-muted">
+              <p className="mt-0.5 truncate font-mono text-[12px] text-text-muted">
                 {isActive && status ? status : currentPreview || 'Click to inspect tool calls and reasoning'}
               </p>
             )}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted">
+        <div className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-text-secondary">
           <span className="hidden sm:inline">{expanded ? 'Hide' : 'Details'}</span>
-          <IconChevronDown className={`h-4 w-4 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
+          <IconChevronDown
+            className={`h-4 w-4 transition-transform duration-normal ${expanded ? 'rotate-180' : ''}`}
+          />
         </div>
       </button>
 
       {/* Expanded Body */}
       {expanded && (
-        <div className="border-t border-line/70 bg-panel/20 p-3.5">
-          <div className="mb-3 flex items-center justify-between border-b border-line/50 pb-2 text-xs text-muted">
-            <span>
+        <div className="border-t border-divider bg-[var(--color-surface-muted)] p-3.5">
+          <div className="mb-3 flex items-center justify-between border-b border-divider pb-2 text-[12px] text-text-secondary">
+            <span className="tabular-nums">
               {toolCount} {toolCount === 1 ? 'tool call' : 'tool calls'}
               {thoughtCount > 0 && ` · ${thoughtCount} ${thoughtCount === 1 ? 'thought' : 'thoughts'}`}
             </span>
@@ -278,31 +290,31 @@ export const RuntimeProcess = memo(function RuntimeProcess({
               <button
                 type="button"
                 onClick={() => setAllToolsOpen((v) => !v)}
-                className="font-medium text-accent underline-offset-2 hover:underline"
+                className="font-medium text-primary underline-offset-2 hover:underline"
               >
                 {allToolsOpen ? 'Collapse all outputs' : 'Expand all outputs'}
               </button>
             )}
           </div>
 
-          <div className="relative space-y-2.5 pl-1">
-            <div className="absolute bottom-3 left-[1.15rem] top-3 w-px bg-line/80" aria-hidden />
+          <div className="relative space-y-2 pl-1">
+            <div className="absolute bottom-3 left-[1.15rem] top-3 w-px bg-[var(--color-border)]" aria-hidden />
 
             {visibleItems.map((item, index) => {
               if (item.kind === 'thought') {
                 return (
                   <div
                     key={`thought-${index}`}
-                    className="relative z-10 flex items-start gap-2.5 rounded-xl border border-line/70 bg-card/85 p-3"
+                    className="relative z-10 flex items-start gap-2.5 rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
                   >
-                    <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
-                      <IconLightbulb className="h-3 w-3" />
+                    <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-primary-light text-primary">
+                      <IconLightbulb className="h-3.5 w-3.5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      <span className="mb-0.5 block text-[11px] font-semibold uppercase tracking-wider text-text-muted">
                         Thinking / Plan
                       </span>
-                      <p className="whitespace-pre-wrap font-serif text-[13px] italic leading-relaxed text-ink">
+                      <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink">
                         {item.text}
                       </p>
                     </div>
@@ -327,22 +339,26 @@ export const RuntimeProcess = memo(function RuntimeProcess({
               return (
                 <div
                   key={`notice-${index}`}
-                  className={`relative z-10 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+                  className={`relative z-10 flex items-center gap-2 rounded border px-3 py-2 text-[12px] ${
                     item.error
-                      ? 'border-danger/30 bg-danger/10 text-danger'
-                      : 'border-line bg-card/80 text-muted'
+                      ? 'border-[var(--color-error)]/30 bg-status-error-bg text-[var(--color-error-text)]'
+                      : 'border-[var(--color-border)] bg-[var(--color-surface)] text-text-secondary'
                   }`}
                 >
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${item.error ? 'bg-danger' : 'bg-accent'}`} />
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      item.error ? 'bg-[var(--color-error)]' : 'bg-primary'
+                    }`}
+                  />
                   <span>{item.text}</span>
                 </div>
               );
             })}
 
             {isActive && status && (
-              <div className="relative z-10 flex items-center gap-2.5 rounded-xl border border-accent/35 bg-card px-3 py-2 text-xs">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-accent motion-safe:animate-ping" />
-                <span className="font-mono text-muted">{status}</span>
+              <div className="relative z-10 flex items-center gap-2.5 rounded border border-primary-border bg-primary-light px-3 py-2 text-[12px]">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-primary motion-safe:animate-ping" />
+                <span className="font-mono text-primary">{status}</span>
               </div>
             )}
           </div>

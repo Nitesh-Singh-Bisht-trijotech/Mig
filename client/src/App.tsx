@@ -182,26 +182,28 @@ export default function App() {
 
   if (error && !cfg) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <LogoMark className="h-10 w-10" />
-        <p className="font-serif text-xl font-semibold text-ink">Connection unavailable</p>
-        <p className="max-w-sm text-sm text-danger" role="alert">{error}</p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="mt-1 rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
-        >
-          Retry
-        </button>
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--color-background)] p-6 text-center">
+        <div className="surface-card flex max-w-md flex-col items-center gap-3 p-6">
+          <LogoMark className="h-10 w-10" />
+          <h1 className="text-[20px] font-semibold text-heading">Connection unavailable</h1>
+          <p className="text-[14px] text-[var(--color-error)]" role="alert">{error}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="btn-primary mt-1"
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
 
   if (user === undefined || !cfg) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 bg-bg text-muted">
-        <LogoMark className="h-10 w-10 animate-pulse" />
-        <p className="text-sm font-medium">Loading workspace...</p>
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--color-background)] text-text-muted">
+        <LogoMark className="h-9 w-9 motion-safe:animate-pulse" />
+        <p className="text-[14px] font-medium">Loading workspace...</p>
       </div>
     );
   }
@@ -268,36 +270,35 @@ export default function App() {
             onMenu={() => setNav(true)}
           />
         ) : (
-          <div className="relative flex h-full flex-col items-center justify-center gap-5 p-6 text-center">
-            <div className="bg-editorial-dots pointer-events-none absolute inset-0 opacity-60" />
+          <div className="relative flex h-full flex-col items-center justify-center gap-4 bg-[var(--color-background)] p-6 text-center">
             <button
               type="button"
               onClick={() => setNav(true)}
               aria-label="Open menu"
-              className="absolute left-4 top-4 rounded-lg border border-line bg-card p-2 text-ink hover:bg-panel md:hidden"
+              className="btn-icon absolute left-4 top-4 h-9 w-9 md:hidden"
             >
               <IconMenu className="h-4 w-4" />
             </button>
-            <div className="relative z-10 flex flex-col items-center gap-4 animate-slide-up">
-              <LogoMark className="h-12 w-12 shadow-soft" />
-              <span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
+            <div className="surface-card relative z-10 flex max-w-lg flex-col items-center gap-4 p-8 animate-slide-up">
+              <LogoMark className="h-11 w-11" />
+              <span className="status-badge status-info border border-primary-border">
                 SAP BW → SAP Business Data Cloud
               </span>
-              <h1 className="font-serif text-3xl font-medium tracking-tight text-ink sm:text-4xl">
+              <h1 className="text-[22px] font-semibold leading-snug text-heading">
                 Start a migration assessment
               </h1>
-              <p className="max-w-md text-sm leading-relaxed text-muted">
+              <p className="text-[14px] leading-relaxed text-text-secondary">
                 Evaluate your BW release, compare BDC routes, analyze uploaded object inventories, and generate grounded migration and validation plans.
               </p>
               <button
                 type="button"
                 onClick={() => void newChat()}
-                className="mt-1 inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white shadow-soft transition-colors hover:bg-accent-hover"
+                className="btn-primary h-10 px-5 text-[14px]"
               >
                 <IconPlus className="h-4 w-4" />
                 <span>New assessment</span>
               </button>
-              {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+              {error && <p role="alert" className="text-[13px] text-[var(--color-error)]">{error}</p>}
             </div>
           </div>
         )}
