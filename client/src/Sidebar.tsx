@@ -288,7 +288,7 @@ export default function Sidebar({
         <div className="space-y-3 border-b border-white/10 p-3">
           <div className="flex items-center justify-between gap-2 px-0.5">
             <div className="flex min-w-0 items-center gap-2.5">
-              <LogoMark className="h-7 w-7 shrink-0" />
+              <LogoMark onDark className="h-8 w-auto" />
               <div className="min-w-0">
                 <div className="truncate text-[15px] font-semibold leading-tight text-white">
                   TrijoTech

@@ -103,7 +103,19 @@ def test_durable_compaction_stage1_and_stage2(tmp_path):
     graph.invoke({"messages": [HumanMessage("step 1")]}, cfg)
     graph.invoke({"messages": [HumanMessage("step 2")]}, cfg)
     saved_msgs = graph.get_state(cfg).values["messages"]
-    assert any("[Earlier conversation summary]" in str(m.content) for m in saved_msgs)
+    assert saved_msgs[0].type == "system"
+    assert "[Earlier conversation summary]" in str(saved_msgs[0].content)
+
+    # Second consecutive compaction must keep the summary pinned at index 0
+    scripted.script.extend([
+        AIMessage("Updated summary of earlier work."),
+        AIMessage("step 3 reply " + ("B" * 200)),
+    ])
+    graph.invoke({"messages": [HumanMessage("step 3 " + ("C" * 200))]}, cfg)
+    saved_msgs_2 = graph.get_state(cfg).values["messages"]
+    assert saved_msgs_2[0].type == "system"
+    assert "[Earlier conversation summary]" in str(saved_msgs_2[0].content)
+    assert sum(1 for m in saved_msgs_2 if m.type == "system" and "[Earlier conversation summary]" in str(m.content)) == 1
 
 
 def test_runner_loop_detection_and_synthesis(tmp_path):

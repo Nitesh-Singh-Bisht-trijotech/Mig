@@ -26,6 +26,8 @@ class MockDB:
         CREATE TABLE IF NOT EXISTS files(conv_id TEXT NOT NULL, name TEXT NOT NULL, announced INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(conv_id, name));
         CREATE TABLE IF NOT EXISTS file_blobs(conv_id TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, content BLOB NOT NULL, size INTEGER NOT NULL DEFAULT 0, modified REAL NOT NULL, PRIMARY KEY(conv_id, kind, path));
         CREATE TABLE IF NOT EXISTS artifacts(id TEXT NOT NULL, conv_id TEXT NOT NULL, title TEXT NOT NULL, type TEXT NOT NULL, language TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, created REAL NOT NULL, PRIMARY KEY(conv_id, id, version));
+        CREATE TABLE IF NOT EXISTS chat_messages(conv_id TEXT NOT NULL, item_index INTEGER NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY(conv_id, item_index));
+        CREATE INDEX IF NOT EXISTS chat_messages_conv_idx ON chat_messages(conv_id, item_index);
         """)
 
     def exec(self, sql, args=()):
@@ -187,8 +189,10 @@ def test_path_traversal_blocked_on_download(tmp_path):
 def test_delete_conversation_removes_everything(tmp_path):
     c = make(tmp_path, [call("1", "bash", command="mkdir -p outputs && echo s > outputs/x.txt"), AIMessage("ok")])
     signup(c); cid = new_conv(c); ask(c, cid, "go", approve=False)
+    assert len(c.app.state.db.all("SELECT * FROM chat_messages WHERE conv_id=?", (cid,))) > 0
     assert c.delete(f"/api/conversations/{cid}").status_code == 200
     assert c.get("/api/conversations").json() == []
+    assert c.app.state.db.all("SELECT * FROM chat_messages WHERE conv_id=?", (cid,)) == []
     assert not (tmp_path / "data" / "outputs" / cid).exists()
 
 
@@ -506,3 +510,110 @@ def test_file_blobs_survive_ephemeral_disk_wipe_and_delete(tmp_path, monkeypatch
     # Deleting conversation removes file_blobs as well
     assert c.delete(f"/api/conversations/{cid}").status_code == 200
     assert c.app.state.db.all("SELECT * FROM file_blobs WHERE conv_id=?", (cid,)) == []
+
+
+def _patch_mem_sandbox(monkeypatch, tmp_path):
+    import api.runner as runner_mod
+    from pathlib import Path
+
+    class _MemSB:
+        def __init__(self, ws):
+            self.ws = Path(ws)
+            self.ws.mkdir(parents=True, exist_ok=True)
+        def upload(self, p): pass
+        def write_file(self, path, content):
+            dest = self.ws / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content.encode())
+            return f"wrote {path}"
+        def list_files(self, prefix="outputs"): return {}
+        def download(self, path, dest_dir): return Path(dest_dir) / path
+        def close(self): pass
+
+    monkeypatch.setattr(runner_mod, "make_sandbox", lambda s, cid: _MemSB(tmp_path / "sb" / cid))
+
+
+def test_history_survives_checkpoint_compaction(tmp_path, monkeypatch):
+    _patch_mem_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setenv("MAX_CONTEXT_CHARS", "300")
+    monkeypatch.setenv("MAX_CONTEXT_TOKENS", "100000")
+    script = [
+        AIMessage("reply one " + ("a" * 200)),
+        AIMessage("reply two " + ("b" * 200)),
+        AIMessage("reply three " + ("c" * 200)),
+        AIMessage("Summary of earlier turns."),
+        AIMessage("reply four final"),
+        AIMessage("Summary after turn four."),
+        AIMessage("reply five final"),
+    ]
+    c = make(tmp_path, script)
+    signup(c)
+    cid = new_conv(c)
+    ask(c, cid, "first question " + ("1" * 120), approve=False)
+    ask(c, cid, "second question " + ("2" * 120), approve=False)
+    ask(c, cid, "third question " + ("3" * 120), approve=False)
+    ask(c, cid, "fourth question " + ("4" * 120), approve=False)
+    ask(c, cid, "fifth question", approve=False)
+
+    # Checkpoint itself WAS compacted (summary pinned at index 0, first human message removed from LLM context)
+    tup = c.app.state.runner.saver.get_tuple({"configurable": {"thread_id": cid}})
+    cp_msgs = tup.checkpoint["channel_values"]["messages"]
+    assert cp_msgs[0].type == "system" and "[Earlier conversation summary]" in cp_msgs[0].content
+    assert sum(1 for m in cp_msgs if m.type == "system" and "[Earlier conversation summary]" in str(m.content)) == 1
+    assert not any(m.type == "human" and "first question" in str(m.content) for m in cp_msgs)
+
+    # Yet GET /messages still returns every single user prompt and assistant reply in order
+    hist = c.get(f"/api/conversations/{cid}/messages").json()
+    users = [h["text"] for h in hist if h["kind"] == "user"]
+    assistants = [h["text"] for h in hist if h["kind"] == "assistant"]
+    assert len(users) == 5
+    assert users[0].startswith("first question")
+    assert users[4] == "fifth question"
+    assert len(assistants) == 5
+    assert assistants[0].startswith("reply one")
+    assert assistants[4] == "reply five final"
+
+    # Forking a compacted conversation at an early message still preserves the exact early transcript
+    forked = c.post(f"/api/conversations/{cid}/fork", json={"up_to_index": 1}).json()
+    fhist = c.get(f"/api/conversations/{forked['id']}/messages").json()
+    assert [h["kind"] for h in fhist] == ["user", "assistant"]
+    assert fhist[0]["text"].startswith("first question")
+    assert fhist[1]["text"].startswith("reply one")
+
+
+def test_legacy_conversation_notice_and_backfill(tmp_path, monkeypatch):
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from core.graph import build_graph
+    _patch_mem_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setenv("MAX_CONTEXT_CHARS", "300")
+    monkeypatch.setenv("MAX_CONTEXT_TOKENS", "100000")
+    c = make(tmp_path, [
+        AIMessage("follow-up reply"),
+    ])
+    signup(c)
+    cid = new_conv(c)
+    # Seed a legacy compacted checkpoint with no chat_messages rows
+    g = build_graph(c.app.state.runner.llm_factory(), None, c.app.state.runner.saver)
+    g.update_state(
+        {"configurable": {"thread_id": cid}},
+        {
+            "messages": [
+                SystemMessage("[Earlier conversation summary]\nEarlier turns covered intake.", id="sum-1"),
+                HumanMessage("existing prompt", id="h-1"),
+                AIMessage("existing answer " + ("x" * 250), id="a-1"),
+            ]
+        },
+    )
+    assert c.app.state.db.all("SELECT * FROM chat_messages WHERE conv_id=?", (cid,)) == []
+    hist_before = c.get(f"/api/conversations/{cid}/messages").json()
+    assert hist_before[0]["kind"] == "notice"
+    assert "compacted" in hist_before[0]["text"].lower()
+    assert [h["text"] for h in hist_before[1:]] == ["existing prompt", "existing answer " + ("x" * 250)]
+
+    # Next turn backfills the visible legacy items into chat_messages before compaction runs
+    ask(c, cid, "new follow-up", approve=False)
+    hist_after = c.get(f"/api/conversations/{cid}/messages").json()
+    texts = [h["text"] for h in hist_after]
+    assert "existing prompt" in texts
+    assert "new follow-up" in texts
+    assert "follow-up reply" in texts

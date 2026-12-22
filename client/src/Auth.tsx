@@ -80,7 +80,7 @@ export default function Auth({ cfg, isDark, onToggleTheme, onUser }: Props) {
       {/* Left Dark Teal Brand Panel (desktop) */}
       <aside className="relative hidden w-[46%] max-w-xl flex-col justify-between overflow-hidden border-r border-nav-dark bg-nav p-10 text-nav-text lg:flex">
         <div className="relative z-10 flex items-center gap-3">
-          <LogoMark className="h-9 w-9 shrink-0" />
+          <LogoMark onDark className="h-9 w-auto" />
           <div>
             <div className="text-[18px] font-semibold leading-tight tracking-tight text-white">
               TrijoTech Migration
@@ -135,7 +135,7 @@ export default function Auth({ cfg, isDark, onToggleTheme, onUser }: Props) {
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
         <div className="w-full max-w-[400px] animate-slide-up">
           <div className="mb-6 flex items-center gap-2.5 lg:hidden">
-            <LogoMark className="h-8 w-8 shrink-0" />
+            <LogoMark className="h-9 w-auto" />
             <div>
               <div className="text-[16px] font-semibold leading-tight text-heading">
                 TrijoTech Migration

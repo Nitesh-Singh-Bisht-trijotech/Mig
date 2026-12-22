@@ -529,10 +529,18 @@ def compact_messages(messages, llm, max_chars: int, max_tokens: int = 0, return_
         summary_text = ""
     if not summary_text:
         summary_text = transcript[:2000]
-    summary_msg = SystemMessage(f"[Earlier conversation summary]\n{summary_text}")
+    summary_text_full = f"[Earlier conversation summary]\n{summary_text}"
+    summary_msg = SystemMessage(summary_text_full)
     compacted = [summary_msg] + list(recent)
     if not return_ops:
         return compacted
+    anchor_id = getattr(older[0], "id", None) if older else None
+    if anchor_id:
+        # Reuse older[0]'s ID so add_messages replaces index 0 in-place, keeping
+        # the summary pinned before all recent messages across repeated compactions.
+        anchored_summary = SystemMessage(summary_text_full, id=anchor_id)
+        removals = [RemoveMessage(id=m.id) for m in older[1:] if getattr(m, "id", None)]
+        return compacted, removals + [anchored_summary]
     removals = [RemoveMessage(id=m.id) for m in older if getattr(m, "id", None)]
     return compacted, removals + [summary_msg]
 

@@ -4,14 +4,25 @@ from collections import deque
 from pathlib import Path
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
-from .db import iter_file_blobs, save_file_blobs
-from core.graph import build_graph, synthesize_partial_answer
+from .db import (
+    append_chat_message,
+    copy_chat_messages,
+    iter_file_blobs,
+    list_chat_messages,
+    save_file_blobs,
+    update_chat_tool_result,
+)
+from core.graph import AUTO_NUDGE_TEXT, build_graph, synthesize_partial_answer
 from core.prompt import load_system_prompt
 from core.qa import repair_dangling, sync_outputs
 from sandboxes import Sandbox
 from core.tracing import run_config
 
 NOTE_RE = re.compile(r"^\[System note:.*?\]\n", re.S)
+SUMMARY_MARKER = "[Earlier conversation summary]"
+COMPACTED_NOTICE = (
+    "Earlier messages in this conversation were compacted into a summary to stay within the context window."
+)
 ALERT_LOG = logging.getLogger("agent.alerts")
 
 
@@ -414,6 +425,14 @@ class Runner:
                     "INSERT INTO artifacts(id, conv_id, title, type, language, content, version, created) VALUES (?,?,?,?,?,?,?,?)",
                     (id, cid, title, type, language, content, version, created_at),
                 )
+                append_chat_message(db, cid, {
+                    "kind": "artifact",
+                    "id": id,
+                    "title": title,
+                    "type": type,
+                    "language": language,
+                    "version": version,
+                })
                 emit("artifact", {
                     "id": id,
                     "title": title,
@@ -451,6 +470,12 @@ class Runner:
                     "project_id": conv.get("project_id"),
                 },
             )
+            self._ensure_transcript_backfilled(cid)
+            user_entry = {"kind": "user", "text": text}
+            if images:
+                user_entry["images"] = images
+            append_chat_message(db, cid, user_entry)
+
             if images:
                 content = [{"type": "text", "text": prefix + text}] + [
                     {"type": "image_url", "image_url": {"url": img}} for img in images
@@ -461,6 +486,7 @@ class Runner:
             emit("status", {"text": "Working..."})
             streamed_text = False
             streamed_thought = False
+            pending_tools = set()
             in_tokens = 0
             uncached_in_tokens = 0
             cache_read_tokens = 0
@@ -507,9 +533,23 @@ class Runner:
                             for m in out["messages"]:
                                 self._emit_message(m, emit, streamed_text, streamed_thought)
                                 if m.type == "ai":
-                                    for tc in m.tool_calls or []:
-                                        tc_names[tc["id"]] = tc["name"]
-                                        tool_calls_count += 1
+                                    ai_text = text_of(m.content)
+                                    if m.tool_calls:
+                                        if ai_text.strip():
+                                            append_chat_message(db, cid, {"kind": "thought", "text": ai_text.strip()})
+                                        for tc in m.tool_calls:
+                                            tc_id = tc["id"]
+                                            tc_names[tc_id] = tc["name"]
+                                            tool_calls_count += 1
+                                            pending_tools.add(tc_id)
+                                            append_chat_message(
+                                                db,
+                                                cid,
+                                                {"kind": "tool", "id": tc_id, "name": tc["name"], "args": clip_args(tc["args"])},
+                                                item_key=tc_id,
+                                            )
+                                    elif ai_text.strip():
+                                        append_chat_message(db, cid, {"kind": "assistant", "text": ai_text})
                                     um = getattr(m, "usage_metadata", None) or {}
                                     call_in = int(um.get("input_tokens") or 0)
                                     call_out = int(um.get("output_tokens") or 0)
@@ -521,6 +561,8 @@ class Runner:
                                 elif m.type == "tool":
                                     tname = tc_names.get(m.tool_call_id, "tool")
                                     content_str = text_of(m.content)
+                                    pending_tools.discard(m.tool_call_id)
+                                    update_chat_tool_result(db, cid, m.tool_call_id, clip(content_str))
                                     if content_str.startswith("error:"):
                                         tool_errors[tname] = tool_errors.get(tname, 0) + 1
                                     if recent_fps is not None:
@@ -548,28 +590,47 @@ class Runner:
                     if cancel.is_set():
                         final_status = "cancelled"
                         repair_dangling(graph, cfg)
+                        for tid in list(pending_tools):
+                            update_chat_tool_result(db, cid, tid, "Cancelled: the run stopped before this tool ran.")
+                        pending_tools.clear()
+                        append_chat_message(db, cid, {"kind": "notice", "text": "Stopped."})
                         emit("notice", {"text": "Stopped."})
                         break
                 if stop_reason:
                     final_status = stop_reason
                     repair_dangling(graph, cfg)
+                    for tid in list(pending_tools):
+                        update_chat_tool_result(db, cid, tid, "Cancelled: the run stopped before this tool ran.")
+                    pending_tools.clear()
                     msgs = graph.get_state(cfg).values.get("messages", [])
                     answer = synthesize_partial_answer(llm, msgs, system_prompt, stop_reason)
                     graph.update_state(cfg, {"messages": [AIMessage(content=answer)]})
-                    emit("notice", {"text": f"Stopped early: {stop_reason}"})
+                    notice_text = f"Stopped early: {stop_reason}"
+                    append_chat_message(db, cid, {"kind": "notice", "text": notice_text})
+                    append_chat_message(db, cid, {"kind": "assistant", "text": answer})
+                    emit("notice", {"text": notice_text})
                     emit("answer", {"text": answer, "streamed": False})
             except GraphRecursionError:
                 final_status = f"max_steps ({max_steps})"
                 repair_dangling(graph, cfg)
+                for tid in list(pending_tools):
+                    update_chat_tool_result(db, cid, tid, "Cancelled: the run stopped before this tool ran.")
+                pending_tools.clear()
                 msgs = graph.get_state(cfg).values.get("messages", [])
                 answer = synthesize_partial_answer(llm, msgs, system_prompt, f"max steps ({max_steps})")
                 graph.update_state(cfg, {"messages": [AIMessage(content=answer)]})
-                emit("notice", {"text": f"Stopped early: max steps ({max_steps}) reached."})
+                notice_text = f"Stopped early: max steps ({max_steps}) reached."
+                append_chat_message(db, cid, {"kind": "notice", "text": notice_text})
+                append_chat_message(db, cid, {"kind": "assistant", "text": answer})
+                emit("notice", {"text": notice_text})
                 emit("answer", {"text": answer, "streamed": False})
             except BaseException as exc:
                 final_status = f"error:{type(exc).__name__}"
                 try:
                     repair_dangling(graph, cfg)
+                    for tid in list(pending_tools):
+                        update_chat_tool_result(db, cid, tid, "Cancelled: the run stopped before this tool ran.")
+                    pending_tools.clear()
                 except Exception:
                     pass
                 raise
@@ -643,7 +704,14 @@ class Runner:
             if "had expired" in c:
                 emit("notice", {"text": "The sandbox expired and was recreated. Your uploads were restored; earlier generated files are gone."})
 
-    def history(self, cid):
+    @staticmethod
+    def _has_compaction_summary(msgs):
+        return any(
+            getattr(m, "type", "") == "system" and SUMMARY_MARKER in text_of(getattr(m, "content", ""))
+            for m in msgs
+        )
+
+    def _history_from_checkpoint(self, cid):
         tup = self.saver.get_tuple({"configurable": {"thread_id": cid}})
         msgs = tup.checkpoint["channel_values"].get("messages", []) if tup else []
         art_rows = self.db.all("SELECT id, version FROM artifacts WHERE conv_id=? ORDER BY created ASC, version ASC", (cid,))
@@ -651,9 +719,14 @@ class Runner:
         for r in art_rows:
             art_versions.setdefault(r["id"], []).append(r["version"])
         items, tools = [], {}
+        if self._has_compaction_summary(msgs):
+            items.append({"kind": "notice", "text": COMPACTED_NOTICE})
         for m in msgs:
             if m.type == "human":
-                entry = {"kind": "user", "text": NOTE_RE.sub("", text_of(m.content), count=1)}
+                clean_text = NOTE_RE.sub("", text_of(m.content), count=1)
+                if clean_text == AUTO_NUDGE_TEXT:
+                    continue
+                entry = {"kind": "user", "text": clean_text}
                 imgs = images_of(m.content)
                 if imgs:
                     entry["images"] = imgs
@@ -681,15 +754,54 @@ class Runner:
                 tools[m.tool_call_id]["result"] = clip(text_of(m.content))
         return items
 
+    def _ensure_transcript_backfilled(self, cid):
+        if list_chat_messages(self.db, cid):
+            return
+        for item in self._history_from_checkpoint(cid):
+            item_key = item.get("id", "") if item.get("kind") == "tool" else ""
+            append_chat_message(self.db, cid, item, item_key=item_key)
+
+    def history(self, cid):
+        saved = list_chat_messages(self.db, cid)
+        if saved:
+            return saved
+        return self._history_from_checkpoint(cid)
+
+    @staticmethod
+    def _messages_from_transcript(items):
+        out = []
+        for it in items:
+            kind = it.get("kind")
+            if kind == "user":
+                imgs = it.get("images") or []
+                if imgs:
+                    content = [{"type": "text", "text": it.get("text", "")}] + [
+                        {"type": "image_url", "image_url": {"url": img}} for img in imgs
+                    ]
+                    out.append(HumanMessage(content=content))
+                else:
+                    out.append(HumanMessage(it.get("text", "")))
+            elif kind == "assistant" and str(it.get("text", "")).strip():
+                out.append(AIMessage(content=it["text"]))
+        return out
+
     def fork(self, src_cid, new_cid, up_to_item_index=None):
+        src_items = list_chat_messages(self.db, src_cid)
+        if src_items:
+            copy_chat_messages(self.db, src_cid, new_cid, up_to_item_index)
         tup = self.saver.get_tuple({"configurable": {"thread_id": src_cid}})
         msgs = list(tup.checkpoint["channel_values"].get("messages", [])) if tup else []
-        if up_to_item_index is not None and msgs:
+        if src_items and self._has_compaction_summary(msgs):
+            sliced = src_items if up_to_item_index is None else src_items[: int(up_to_item_index) + 1]
+            msgs = self._messages_from_transcript(sliced)
+        elif up_to_item_index is not None and msgs:
             # Map rendered item indices back to LangGraph message slice
             rendered_count = 0
             cut = len(msgs)
             for idx, m in enumerate(msgs):
                 if m.type == "human":
+                    if NOTE_RE.sub("", text_of(m.content), count=1) == AUTO_NUDGE_TEXT:
+                        continue
                     rendered_count += 1
                 elif m.type == "ai":
                     for tc in m.tool_calls or []:
@@ -698,6 +810,8 @@ class Runner:
                             rendered_count += 1
                     if text_of(m.content):
                         rendered_count += 1
+                elif m.type == "system" and SUMMARY_MARKER in text_of(m.content) and not src_items:
+                    rendered_count += 1
                 if rendered_count - 1 >= up_to_item_index:
                     cut = idx + 1
                     break

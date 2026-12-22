@@ -226,7 +226,7 @@ const MessageView = memo(function MessageView({
       return (
         <div className="surface-card group flex items-start gap-3 p-4 sm:p-5 animate-fade-in">
           <div className="mt-0.5 hidden shrink-0 sm:block">
-            <LogoMark className="h-6 w-6" />
+            <LogoMark className="h-6 w-auto" />
           </div>
           <div className="min-w-0 flex-1">
             <Markdown text={item.text} streaming={item.streaming} />

@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.postgres import PostgresSaver
 from pydantic import BaseModel, Field
 from .auth import Throttle, create_session, end_session, hash_password, user_for_token, verify_password
-from .db import DB, delete_conv_files, get_file_blob, iter_file_blobs, list_file_blobs, make_pg_pool, save_file_blob
+from .db import DB, delete_chat_messages, delete_conv_files, get_file_blob, iter_file_blobs, list_file_blobs, make_pg_pool, save_file_blob
 from .runner import Busy, Runner, default_llm_factory
 from .settings import Settings
 from core.skills_loader import get_skill_registry
@@ -339,6 +339,7 @@ def create_app(settings=None, llm_factory=None, db=None, saver=None):
         for sub in ("uploads", "outputs", "workspaces"):
             shutil.rmtree(data / sub / cid, ignore_errors=True)
         delete_conv_files(db, cid)
+        delete_chat_messages(db, cid)
         db.exec("DELETE FROM artifacts WHERE conv_id=?", (cid,))
         db.exec("DELETE FROM conversations WHERE id=?", (cid,))
         return {"ok": True}

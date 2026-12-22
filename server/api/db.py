@@ -1,5 +1,5 @@
 """PostgreSQL database helper for users, sessions, conversations, metrics, and uploaded/output file records."""
-import time
+import json, time
 import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -95,6 +95,16 @@ CREATE TABLE IF NOT EXISTS artifacts(
   created DOUBLE PRECISION NOT NULL,
   PRIMARY KEY(conv_id, id, version)
 );
+CREATE TABLE IF NOT EXISTS chat_messages(
+  conv_id TEXT NOT NULL,
+  item_index INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  item_key TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL,
+  created DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY(conv_id, item_index)
+);
+CREATE INDEX IF NOT EXISTS chat_messages_conv_idx ON chat_messages(conv_id, item_index);
 """
 
 
@@ -248,3 +258,68 @@ def delete_conv_files(db, conv_id: str) -> None:
     """Remove all stored file records and blobs for a conversation."""
     db.exec("DELETE FROM file_blobs WHERE conv_id=?", (conv_id,))
     db.exec("DELETE FROM files WHERE conv_id=?", (conv_id,))
+
+
+def append_chat_message(db, conv_id: str, item: dict, item_key: str = "") -> int:
+    """Append a rendered UI chat item to the durable transcript table."""
+    row = db.one("SELECT COALESCE(MAX(item_index), -1) AS idx FROM chat_messages WHERE conv_id=?", (conv_id,))
+    next_idx = int(row["idx"]) + 1 if row else 0
+    db.exec(
+        "INSERT INTO chat_messages(conv_id, item_index, kind, item_key, payload_json, created) VALUES (?,?,?,?,?,?)",
+        (conv_id, next_idx, str(item.get("kind", "")), str(item_key or ""), json.dumps(item), time.time()),
+    )
+    return next_idx
+
+
+def update_chat_tool_result(db, conv_id: str, tool_call_id: str, result: str) -> None:
+    """Attach a tool result to the matching tool item in the durable transcript."""
+    if not tool_call_id:
+        return
+    row = db.one(
+        "SELECT item_index, payload_json FROM chat_messages "
+        "WHERE conv_id=? AND kind='tool' AND item_key=? ORDER BY item_index DESC LIMIT 1",
+        (conv_id, str(tool_call_id)),
+    )
+    if not row:
+        return
+    payload = json.loads(row["payload_json"])
+    payload["result"] = result
+    db.exec(
+        "UPDATE chat_messages SET payload_json=? WHERE conv_id=? AND item_index=?",
+        (json.dumps(payload), conv_id, row["item_index"]),
+    )
+
+
+def list_chat_messages(db, conv_id: str) -> list[dict]:
+    """Return ordered UI chat items for a conversation from the durable transcript."""
+    rows = db.all(
+        "SELECT payload_json FROM chat_messages WHERE conv_id=? ORDER BY item_index ASC",
+        (conv_id,),
+    )
+    return [json.loads(r["payload_json"]) for r in rows]
+
+
+def copy_chat_messages(db, src_conv_id: str, dst_conv_id: str, up_to_index: int | None = None) -> int:
+    """Copy durable transcript items from one conversation to another (for branching/fork)."""
+    if up_to_index is None:
+        rows = db.all(
+            "SELECT kind, item_key, payload_json, created FROM chat_messages WHERE conv_id=? ORDER BY item_index ASC",
+            (src_conv_id,),
+        )
+    else:
+        rows = db.all(
+            "SELECT kind, item_key, payload_json, created FROM chat_messages "
+            "WHERE conv_id=? AND item_index<=? ORDER BY item_index ASC",
+            (src_conv_id, int(up_to_index)),
+        )
+    for idx, r in enumerate(rows):
+        db.exec(
+            "INSERT INTO chat_messages(conv_id, item_index, kind, item_key, payload_json, created) VALUES (?,?,?,?,?,?)",
+            (dst_conv_id, idx, r["kind"], r["item_key"], r["payload_json"], r["created"]),
+        )
+    return len(rows)
+
+
+def delete_chat_messages(db, conv_id: str) -> None:
+    """Remove all durable transcript items for a conversation."""
+    db.exec("DELETE FROM chat_messages WHERE conv_id=?", (conv_id,))

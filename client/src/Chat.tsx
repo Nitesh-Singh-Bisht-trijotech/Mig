@@ -640,7 +640,7 @@ export default function Chat({
               <div className="py-4 sm:py-8 animate-fade-in">
                 <div className="surface-card p-6 sm:p-8">
                   <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-                    <LogoMark className="h-10 w-10 shrink-0" />
+                    <LogoMark className="h-12 w-auto" />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-[20px] font-semibold leading-snug text-heading">

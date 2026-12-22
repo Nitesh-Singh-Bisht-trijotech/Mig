@@ -13,6 +13,32 @@ import type { AppConfig, Conv, Project, Settings, SkillsSummary, User } from './
 const KEY = 'agent-sandbox-settings';
 const SIDEBAR_KEY = 'agent-sandbox-sidebar-open';
 const FILES_KEY = 'agent-sandbox-files-open';
+const ACTIVE_CONV_KEY = 'agent-sandbox-active-conv';
+
+function loadActiveConv(): string | null {
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('c');
+    if (fromUrl) return fromUrl;
+    return localStorage.getItem(ACTIVE_CONV_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveConv(id: string | null) {
+  try {
+    if (id) localStorage.setItem(ACTIVE_CONV_KEY, id);
+    else localStorage.removeItem(ACTIVE_CONV_KEY);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set('c', id);
+    else url.searchParams.delete('c');
+    if (url.href !== window.location.href) {
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  } catch {
+    /* storage/history blocked */
+  }
+}
 
 function loadBool(key: string, fallback: boolean): boolean {
   try {
@@ -48,7 +74,7 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [skillsSummary, setSkillsSummary] = useState<SkillsSummary | null>(null);
   const [activeProject, setActiveProject] = useState<string | null>(null);
-  const [active, setActive] = useState<string | null>(null);
+  const [active, setActive] = useState<string | null>(loadActiveConv);
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [showSettings, setShowSettings] = useState(false);
   const [showSkills, setShowSkills] = useState<{ open: boolean; domain?: string | null }>({ open: false });
@@ -77,11 +103,23 @@ export default function App() {
     if (user) {
       api.convs().then((c) => {
         setConvs(c);
-        setActive((a) => a ?? c[0]?.id ?? null);
+        setActive((a) => {
+          const candidate = a ?? loadActiveConv();
+          if (candidate && c.some((x) => x.id === candidate)) return candidate;
+          const fallback = c[0]?.id ?? null;
+          saveActiveConv(fallback);
+          return fallback;
+        });
       }).catch(() => undefined);
       api.projects().then(setProjects).catch(() => undefined);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (user && active && convs.some((x) => x.id === active)) {
+      saveActiveConv(active);
+    }
+  }, [user, convs, active]);
 
   function changeSettings(s: Settings) {
     setSettings(s);
@@ -177,6 +215,7 @@ export default function App() {
     setProjects([]);
     setActive(null);
     setActiveProject(null);
+    saveActiveConv(null);
     setShowSettings(false);
   }
 
@@ -184,7 +223,7 @@ export default function App() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--color-background)] p-6 text-center">
         <div className="surface-card flex max-w-md flex-col items-center gap-3 p-6">
-          <LogoMark className="h-10 w-10" />
+          <LogoMark className="h-12 w-auto" />
           <h1 className="text-[20px] font-semibold text-heading">Connection unavailable</h1>
           <p className="text-[14px] text-[var(--color-error)]" role="alert">{error}</p>
           <button
@@ -202,7 +241,7 @@ export default function App() {
   if (user === undefined || !cfg) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--color-background)] text-text-muted">
-        <LogoMark className="h-9 w-9 motion-safe:animate-pulse" />
+        <LogoMark className="h-12 w-auto motion-safe:animate-pulse" />
         <p className="text-[14px] font-medium">Loading workspace...</p>
       </div>
     );
@@ -280,7 +319,7 @@ export default function App() {
               <IconMenu className="h-4 w-4" />
             </button>
             <div className="surface-card relative z-10 flex max-w-lg flex-col items-center gap-4 p-8 animate-slide-up">
-              <LogoMark className="h-11 w-11" />
+              <LogoMark className="h-14 w-auto" />
               <span className="status-badge status-info border border-primary-border">
                 SAP BW → SAP Business Data Cloud
               </span>
